@@ -10,6 +10,8 @@
   "use strict";
 
   const BACKUP_FILE_NAME = "MesserHisab_Backup.json";
+  const BACKUP_PHP_ENDPOINT = "backup-data.php";
+  const CACHE_VERSION_FILE = "cache-version.json";
   const AUTO_REFRESH_INTERVAL_MS = 60_000;
 
   class BackupLoadError extends Error {
@@ -29,6 +31,7 @@
   const state = {
     backup: null,
     serverUpdatedAt: null,
+    cacheVersion: null,
     selectedPeriodId: null,
     activeTab: "home",
     activeExpensesSubtab: "market",
@@ -269,30 +272,117 @@
   }
 
   // ============================================================================
-  // Direct JSON Backup Fetching & Validation (Cache-Busted)
+  // Cache-Busted JSON Backup Loading & Validation (Single Reusable Loader)
   // ============================================================================
 
-  async function fetchLatestBackupJson() {
-    if (typeof navigator !== "undefined" && navigator.onLine === false) {
-      throw new BackupLoadError(
-        "NETWORK_ERROR",
-        "Network connection error.",
-        "আপনার ইন্টারনেট সংযোগ বিচ্ছিন্ন রয়েছে।"
-      );
-    }
+  function generateCacheBustToken(versionHint) {
+    const cleanVer = String(versionHint || state.cacheVersion || "live").replace(/[^a-zA-Z0-9_-]/g, "");
+    const rand = Math.random().toString(36).slice(2, 8);
+    return `${cleanVer}_${Date.now()}_${rand}`;
+  }
 
-    const url = `${BACKUP_FILE_NAME}?_ts=${Date.now()}`;
-    let response;
+  function buildCacheBustedUrl(path, versionHint) {
+    const sep = path.includes("?") ? "&" : "?";
+    return `${path}${sep}v=${encodeURIComponent(generateCacheBustToken(versionHint))}`;
+  }
+
+  function looksLikeHtmlOrPhp(rawText, contentType) {
+    const ct = String(contentType || "").toLowerCase();
+    if (ct.includes("text/html") || ct.includes("application/xhtml")) {
+      return true;
+    }
+    const trimmed = String(rawText || "").replace(/^\uFEFF/, "").trimStart().toLowerCase();
+    return (
+      trimmed.startsWith("<!doctype") ||
+      trimmed.startsWith("<html") ||
+      trimmed.startsWith("<head") ||
+      trimmed.startsWith("<body") ||
+      trimmed.startsWith("<script") ||
+      trimmed.startsWith("<?php")
+    );
+  }
+
+  function isRawPhpSource(rawText) {
+    return String(rawText || "").replace(/^\uFEFF/, "").trimStart().startsWith("<?php");
+  }
+
+  function mapServerErrorCode(code, serverMsg) {
+    switch (code) {
+      case "FILE_NOT_FOUND":
+        return new BackupLoadError(
+          "FILE_NOT_FOUND",
+          "Backup JSON file not found.",
+          serverMsg || "সার্ভারে MesserHisab_Backup.json ফাইলটি পাওয়া যায়নি। Admin Backup Manager (/admin) থেকে ব্যাকআপ আপলোড করুন।"
+        );
+      case "EMPTY_FILE":
+        return new BackupLoadError(
+          "EMPTY_FILE",
+          "Backup JSON file is empty.",
+          serverMsg || "MesserHisab_Backup.json ফাইলটি খালি রয়েছে। অনুগ্রহ করে নতুন ব্যাকআপ আপলোড করুন।"
+        );
+      case "INVALID_JSON_SYNTAX":
+        return new BackupLoadError(
+          "INVALID_JSON_SYNTAX",
+          "Invalid JSON syntax in backup file.",
+          serverMsg || "MesserHisab_Backup.json ফাইলের JSON ফরম্যাট সঠিক নয়।"
+        );
+      case "UNEXPECTED_STRUCTURE":
+        return new BackupLoadError(
+          "UNEXPECTED_STRUCTURE",
+          "Unexpected backup JSON structure.",
+          serverMsg || "ব্যাকআপ ফাইলের কাঠামো মেসের হিসাব ফরম্যাটের সাথে মিলছে না।"
+        );
+      default:
+        return new BackupLoadError(
+          "SERVER_ERROR",
+          "Server error while loading backup.",
+          serverMsg || "সার্ভার থেকে ব্যাকআপ পড়া সম্ভব হয়নি। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।"
+        );
+    }
+  }
+
+  async function fetchServerCacheVersionHint() {
     try {
-      response = await fetch(url, {
+      const resp = await fetch(buildCacheBustedUrl(CACHE_VERSION_FILE, "ver"), {
         method: "GET",
         cache: "no-store",
+        credentials: "same-origin",
         headers: {
           Accept: "application/json",
           "Cache-Control": "no-cache",
+          Pragma: "no-cache",
         },
       });
-    } catch (err) {
+      if (!resp.ok) return state.cacheVersion;
+      const text = await resp.text();
+      if (!text || looksLikeHtmlOrPhp(text, resp.headers.get("Content-Type"))) {
+        return state.cacheVersion;
+      }
+      const parsed = JSON.parse(text.replace(/^\uFEFF/, ""));
+      if (parsed && typeof parsed === "object" && parsed.version) {
+        return String(parsed.version);
+      }
+    } catch (_err) {
+      // Non-fatal: fall back to timestamp-based cache busting
+    }
+    return state.cacheVersion;
+  }
+
+  async function fetchDirectJsonFallback(versionHint) {
+    const directUrl = buildCacheBustedUrl(BACKUP_FILE_NAME, versionHint);
+    let response;
+    try {
+      response = await fetch(directUrl, {
+        method: "GET",
+        cache: "no-store",
+        credentials: "same-origin",
+        headers: {
+          Accept: "application/json",
+          "Cache-Control": "no-cache, no-store",
+          Pragma: "no-cache",
+        },
+      });
+    } catch (_err) {
       throw new BackupLoadError(
         "NETWORK_ERROR",
         "Network connection error.",
@@ -303,41 +393,67 @@
     if (!response.ok) {
       if (response.status === 404) {
         throw new BackupLoadError(
-          "NO_BACKUP",
-          "No backup available.",
-          "এখনও কোনো ব্যাকআপ ফাইল আপলোড করা হয়নি। Admin Backup Manager (/admin) থেকে MesserHisab_Backup.json আপলোড করুন।"
+          "FILE_NOT_FOUND",
+          "Backup JSON file not found.",
+          "সার্ভারে MesserHisab_Backup.json পাওয়া যায়নি। Admin Backup Manager (/admin) থেকে আপলোড করুন।"
         );
       }
-      if (response.status === 502 || response.status === 503 || response.status === 504) {
-        throw new BackupLoadError("SERVER_UNAVAILABLE", "Server unavailable.", `HTTP ${response.status}`);
+      if (response.status >= 500) {
+        throw new BackupLoadError(
+          "SERVER_ERROR",
+          "Server error while loading backup.",
+          `সার্ভার থেকে ত্রুটি পাওয়া গেছে (HTTP ${response.status})। কিছুক্ষণ পর আবার চেষ্টা করুন।`
+        );
       }
       throw new BackupLoadError(
-        "BACKUP_LOAD_FAILED",
-        "Backup file not found.",
-        `HTTP ${response.status}`
+        "HTTP_ERROR",
+        `Failed to load backup (HTTP ${response.status}).`,
+        `সার্ভার থেকে অপ্রত্যাশিত স্ট্যাটাস পাওয়া গেছে (HTTP ${response.status})।`
       );
     }
 
+    const contentType = response.headers.get("Content-Type") || "";
     let rawText;
     try {
       rawText = await response.text();
-    } catch (err) {
-      throw new BackupLoadError("BACKUP_LOAD_FAILED", "Could not read backup file.", "ব্যাকআপ ফাইল পড়া যায়নি।");
+    } catch (_err) {
+      throw new BackupLoadError(
+        "NETWORK_ERROR",
+        "Could not read backup response.",
+        "সার্ভার থেকে ব্যাকআপ ডেটা পড়া যায়নি।"
+      );
     }
 
-    if (!rawText || !rawText.trim()) {
-      throw new BackupLoadError("INVALID_JSON", "Invalid JSON.", "ব্যাকআপ ফাইলটি খালি রয়েছে।");
+    const cleanText = rawText.replace(/^\uFEFF/, "");
+    if (!cleanText.trim()) {
+      throw new BackupLoadError(
+        "EMPTY_FILE",
+        "Backup JSON file is empty.",
+        "MesserHisab_Backup.json ফাইলটি খালি রয়েছে।"
+      );
+    }
+
+    if (looksLikeHtmlOrPhp(cleanText, contentType)) {
+      throw new BackupLoadError(
+        "NON_JSON_RESPONSE",
+        "Server returned HTML instead of JSON.",
+        "সার্ভার JSON-এর পরিবর্তে HTML পেজ পাঠিয়েছে। পেজটি রিলোড করুন অথবা Admin Panel থেকে Clear Website Cache ব্যবহার করুন।"
+      );
     }
 
     let parsed;
     try {
-      parsed = JSON.parse(rawText);
-    } catch (err) {
-      throw new BackupLoadError("INVALID_JSON", "Invalid JSON.", "MesserHisab_Backup.json ফাইলটি বৈধ JSON নয়।");
+      parsed = JSON.parse(cleanText);
+    } catch (_err) {
+      throw new BackupLoadError(
+        "INVALID_JSON_SYNTAX",
+        "Invalid JSON syntax in backup file.",
+        "MesserHisab_Backup.json ফাইলের JSON সিনট্যাক্স সঠিক নয়।"
+      );
     }
 
-    const lastModifiedHeader = response.headers.get("Last-Modified");
     let fileUpdatedAt = null;
+    const lastModifiedHeader = response.headers.get("Last-Modified");
     if (lastModifiedHeader) {
       const parsedDate = Date.parse(lastModifiedHeader);
       if (!Number.isNaN(parsedDate)) {
@@ -348,19 +464,159 @@
     return {
       payload: parsed,
       serverUpdatedAt: fileUpdatedAt,
+      cacheVersion: versionHint || state.cacheVersion,
       filename: BACKUP_FILE_NAME,
+    };
+  }
+
+  /**
+   * Single reusable cache-busted JSON loader.
+   * 1) Calls `backup-data.php?v=<fresh_token>` (PHP enforces strict no-cache headers).
+   * 2) Falls back cleanly to `MesserHisab_Backup.json?v=<fresh_token>` only if PHP is unavailable.
+   * 3) Strictly checks HTTP status, Content-Type / HTML responses, emptiness, JSON syntax, and structure.
+   */
+  async function fetchLatestBackupData() {
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      throw new BackupLoadError(
+        "NETWORK_ERROR",
+        "Network connection error.",
+        "আপনার ইন্টারনেট সংযোগ বিচ্ছিন্ন রয়েছে।"
+      );
+    }
+
+    const versionHint = state.cacheVersion || "live";
+    const endpointUrl = buildCacheBustedUrl(BACKUP_PHP_ENDPOINT, versionHint);
+
+    let response;
+    try {
+      response = await fetch(endpointUrl, {
+        method: "GET",
+        cache: "no-store",
+        credentials: "same-origin",
+        headers: {
+          Accept: "application/json",
+          "Cache-Control": "no-cache, no-store",
+          Pragma: "no-cache",
+        },
+      });
+    } catch (_err) {
+      throw new BackupLoadError(
+        "NETWORK_ERROR",
+        "Network connection error.",
+        "সার্ভারের সাথে সংযোগ স্থাপন করা যায়নি। ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।"
+      );
+    }
+
+    // If backup-data.php isn't present on a static host, fall back to direct JSON with cache-version.json hint
+    if (response.status === 404 || response.status === 405) {
+      const latestVer = await fetchServerCacheVersionHint();
+      return fetchDirectJsonFallback(latestVer);
+    }
+
+    const contentType = response.headers.get("Content-Type") || "";
+    const headerCacheVersion = response.headers.get("X-Cache-Version");
+    let rawText;
+    try {
+      rawText = await response.text();
+    } catch (_err) {
+      throw new BackupLoadError(
+        "NETWORK_ERROR",
+        "Could not read server response.",
+        "সার্ভার থেকে ব্যাকআপ ডেটা পড়া যায়নি।"
+      );
+    }
+
+    // Static hosting serving raw PHP text instead of executing PHP
+    if (isRawPhpSource(rawText)) {
+      const latestVer = await fetchServerCacheVersionHint();
+      return fetchDirectJsonFallback(latestVer);
+    }
+
+    const cleanText = rawText.replace(/^\uFEFF/, "");
+
+    // Hosting anti-bot / proxy error / redirect HTML page instead of JSON
+    if (looksLikeHtmlOrPhp(cleanText, contentType)) {
+      throw new BackupLoadError(
+        "NON_JSON_RESPONSE",
+        "Server returned HTML instead of JSON.",
+        "সার্ভার থেকে JSON-এর পরিবর্তে HTML রেসপন্স এসেছে (হোস্টিং ক্যাশ বা সিকিউরিটি চেক)। পেজটি রিলোড করে আবার চেষ্টা করুন।"
+      );
+    }
+
+    if (!cleanText.trim()) {
+      throw new BackupLoadError(
+        "EMPTY_FILE",
+        "Empty response received from server.",
+        "সার্ভার থেকে খালি রেসপন্স পাওয়া গেছে। অনুগ্রহ করে Refresh Data চাপুন।"
+      );
+    }
+
+    let envelope;
+    try {
+      envelope = JSON.parse(cleanText);
+    } catch (_err) {
+      throw new BackupLoadError(
+        "INVALID_JSON_SYNTAX",
+        "Invalid JSON syntax received.",
+        "সার্ভার থেকে প্রাপ্ত ব্যাকআপ ফাইলটি বৈধ JSON নয়।"
+      );
+    }
+
+    if (!response.ok || (envelope && envelope.success === false)) {
+      if (envelope && typeof envelope === "object" && envelope.code) {
+        throw mapServerErrorCode(envelope.code, envelope.message);
+      }
+      if (response.status >= 500) {
+        throw new BackupLoadError(
+          "SERVER_ERROR",
+          "Server error while loading backup.",
+          `সার্ভার ত্রুটি (HTTP ${response.status})। কিছুক্ষণ পর আবার চেষ্টা করুন।`
+        );
+      }
+      throw new BackupLoadError(
+        "HTTP_ERROR",
+        `Failed to load backup (HTTP ${response.status}).`,
+        `সার্ভার থেকে HTTP ${response.status} রেসপন্স পাওয়া গেছে।`
+      );
+    }
+
+    // Unwrap backup-data.php envelope `{ success: true, data: {...} }`
+    const payload =
+      envelope && typeof envelope === "object" && envelope.data && typeof envelope.data === "object"
+        ? envelope.data
+        : envelope;
+
+    const resolvedVersion =
+      (envelope && envelope.cacheVersion ? String(envelope.cacheVersion) : null) ||
+      (headerCacheVersion ? String(headerCacheVersion) : null) ||
+      state.cacheVersion;
+
+    const serverUpdatedAt =
+      envelope && typeof envelope.fileUpdatedAt === "string" && envelope.fileUpdatedAt !== "-"
+        ? envelope.fileUpdatedAt
+        : null;
+
+    return {
+      payload,
+      serverUpdatedAt,
+      cacheVersion: resolvedVersion,
+      filename: (envelope && envelope.filename) || BACKUP_FILE_NAME,
     };
   }
 
   function validateBackupData(data) {
     if (!data || typeof data !== "object" || Array.isArray(data)) {
-      throw new BackupLoadError("INVALID_JSON", "Invalid JSON.", "Root JSON must be an object.");
+      throw new BackupLoadError(
+        "UNEXPECTED_STRUCTURE",
+        "Unexpected backup JSON structure.",
+        "Root JSON must be a valid MesserHisab backup object."
+      );
     }
     if (data.app !== "MesserHisab") {
       throw new BackupLoadError(
-        "INVALID_JSON",
-        "Invalid JSON.",
-        "Backup data does not match MesserHisab signature."
+        "UNEXPECTED_STRUCTURE",
+        "Unexpected backup JSON structure.",
+        "Backup file does not contain the required MesserHisab app signature."
       );
     }
     if (
@@ -371,9 +627,9 @@
       !Array.isArray(data.mealParticipants)
     ) {
       throw new BackupLoadError(
-        "INVALID_JSON",
-        "Invalid JSON.",
-        "Required backup arrays are missing."
+        "UNEXPECTED_STRUCTURE",
+        "Unexpected backup JSON structure.",
+        "Required backup sections (teamMembers, mealPeriods, marketExpenses, mealEntries, mealParticipants) are missing."
       );
     }
 
@@ -643,11 +899,14 @@
     setLoadingUi(true, isAutoRefresh);
 
     try {
-      const responseObj = await fetchLatestBackupJson();
+      const responseObj = await fetchLatestBackupData();
       const validated = validateBackupData(responseObj.payload);
 
       state.backup = validated;
       state.serverUpdatedAt = responseObj.serverUpdatedAt;
+      if (responseObj.cacheVersion) {
+        state.cacheVersion = responseObj.cacheVersion;
+      }
       state.currencySymbol = validated.appSettings?.currencySymbol || "₹";
       state.lastLoadedAt = Date.now();
 
@@ -1226,6 +1485,10 @@
         <span class="kv-val">${state.serverUpdatedAt ? escapeHtml(state.serverUpdatedAt) : "-"}</span>
       </div>
       <div class="kv-row">
+        <span class="kv-label">Cache Version</span>
+        <span class="kv-val">${state.cacheVersion ? escapeHtml(`v${state.cacheVersion}`) : "Live (No-Store)"}</span>
+      </div>
+      <div class="kv-row">
         <span class="kv-label">Last Loaded (Web)</span>
         <span class="kv-val">${state.lastLoadedAt ? escapeHtml(formatTimestampLocal(state.lastLoadedAt)) : "-"}</span>
       </div>
@@ -1431,6 +1694,17 @@
   // ============================================================================
   // Bootstrap & Auto-Refresh (60s when tab is visible)
   // ============================================================================
+
+  // Read optional ?v= version hint passed by Admin Panel redirect after upload
+  try {
+    const urlParams = new URLSearchParams(window.location.search);
+    const vParam = urlParams.get("v");
+    if (vParam && vParam.trim()) {
+      state.cacheVersion = vParam.trim().replace(/[^a-zA-Z0-9_-]/g, "");
+    }
+  } catch (_e) {
+    // Ignore URLSearchParams issues on older browsers
+  }
 
   updateHeaderClock();
   setInterval(updateHeaderClock, 60_000);

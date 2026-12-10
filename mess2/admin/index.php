@@ -16,8 +16,7 @@ require_once dirname(__DIR__) . '/config.php';
 
 startSecureSession();
 
-header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
-header('Pragma: no-cache');
+sendNoCacheHeaders();
 header('X-Frame-Options: SAMEORIGIN');
 header('X-Content-Type-Options: nosniff');
 
@@ -95,6 +94,7 @@ if (strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? '')) === 'POST' && !isAdm
 $isLoggedIn = isAdminAuthenticated();
 $csrfToken = getCsrfToken();
 $currentBackup = $isLoggedIn ? getCurrentBackupMetadata() : null;
+$cacheInfo = $isLoggedIn ? getCacheVersionInfo() : null;
 $dirWritable = is_dir(BACKUP_DATA_DIR) && is_writable(BACKUP_DATA_DIR);
 $uploadsEnabled = (bool) ini_get('file_uploads');
 
@@ -112,6 +112,17 @@ function formatBytesHuman(int $bytes): string
         return number_format($bytes / 1024, 1) . ' KB';
     }
     return number_format($bytes / 1048576, 2) . ' MB';
+}
+
+function formatCacheReasonLabel(string $reason): string
+{
+    if ($reason === 'backup_upload') {
+        return 'Backup Uploaded';
+    }
+    if ($reason === 'manual_clear') {
+        return 'Manual Cache Clear';
+    }
+    return 'Initial';
 }
 ?>
 <!DOCTYPE html>
@@ -634,6 +645,74 @@ function formatBytesHuman(int $bytes): string
     .back-link:hover {
       text-decoration: underline;
     }
+
+    .cache-meta-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+
+    .cache-actions-row {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 12px;
+      margin-top: 14px;
+    }
+
+    .admin-cache-btn {
+      width: 100%;
+      min-height: 48px;
+      padding: 12px 18px;
+      border-radius: 12px;
+      font-family: inherit;
+      font-size: 14.5px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      transition: background 0.16s ease, border-color 0.16s ease, transform 0.1s ease, opacity 0.16s ease;
+    }
+
+    .admin-cache-btn:active:not(:disabled) {
+      transform: scale(0.99);
+    }
+
+    .admin-cache-btn:disabled {
+      opacity: 0.58;
+      cursor: not-allowed;
+    }
+
+    .admin-cache-btn.primary {
+      background: var(--navy-primary);
+      color: #ffffff;
+      border: 1.5px solid var(--navy-primary);
+    }
+
+    .admin-cache-btn.primary:hover:not(:disabled) {
+      background: var(--navy-dark);
+      border-color: var(--navy-dark);
+    }
+
+    .admin-cache-btn.secondary {
+      background: var(--surface-soft-blue);
+      color: var(--navy-primary);
+      border: 1.5px solid #cbd9f0;
+    }
+
+    .admin-cache-btn.secondary:hover:not(:disabled) {
+      background: #e1ecff;
+      border-color: var(--navy-primary);
+    }
+
+    .cache-safety-note {
+      margin-top: 12px;
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      line-height: 1.55;
+    }
   </style>
 </head>
 <body>
@@ -842,30 +921,81 @@ function formatBytesHuman(int $bytes): string
             Fixed live file: <strong><?php echo e(BACKUP_FILE_NAME); ?></strong> &bull; Every new upload safely replaces this single file.
           </p>
 
-          <?php if ($currentBackup !== null): ?>
-            <div class="backup-stats-grid">
-              <div class="backup-stat-tile">
-                <div class="backup-stat-label">Last Updated</div>
-                <div class="backup-stat-val"><?php echo e($currentBackup['updatedAt']); ?></div>
-              </div>
-              <div class="backup-stat-tile">
-                <div class="backup-stat-label">File Size</div>
-                <div class="backup-stat-val"><?php echo e(formatBytesHuman((int) $currentBackup['sizeBytes'])); ?></div>
-              </div>
-              <div class="backup-stat-tile">
-                <div class="backup-stat-label">Members / Periods</div>
-                <div class="backup-stat-val"><?php echo (int) $currentBackup['members']; ?> / <?php echo (int) $currentBackup['periods']; ?></div>
-              </div>
-              <div class="backup-stat-tile">
-                <div class="backup-stat-label">Expenses / Meals</div>
-                <div class="backup-stat-val"><?php echo (int) $currentBackup['expenses']; ?> / <?php echo (int) $currentBackup['meals']; ?></div>
-              </div>
+          <div class="backup-stats-grid<?php echo $currentBackup === null ? ' hidden' : ''; ?>" id="backupStatsGrid">
+            <div class="backup-stat-tile">
+              <div class="backup-stat-label">Last Updated</div>
+              <div class="backup-stat-val" id="statUpdatedAt"><?php echo $currentBackup !== null ? e($currentBackup['updatedAt']) : '--'; ?></div>
             </div>
-          <?php else: ?>
-            <div class="alert-box info" style="margin-bottom:0;">
-              No <code><?php echo e(BACKUP_FILE_NAME); ?></code> file found yet. Upload your first JSON backup exported from the Android app below.
+            <div class="backup-stat-tile">
+              <div class="backup-stat-label">File Size</div>
+              <div class="backup-stat-val" id="statFileSize"><?php echo $currentBackup !== null ? e(formatBytesHuman((int) $currentBackup['sizeBytes'])) : '--'; ?></div>
             </div>
-          <?php endif; ?>
+            <div class="backup-stat-tile">
+              <div class="backup-stat-label">Members / Periods</div>
+              <div class="backup-stat-val" id="statMembersPeriods"><?php echo $currentBackup !== null ? ((int) $currentBackup['members'] . ' / ' . (int) $currentBackup['periods']) : '0 / 0'; ?></div>
+            </div>
+            <div class="backup-stat-tile">
+              <div class="backup-stat-label">Expenses / Meals</div>
+              <div class="backup-stat-val" id="statExpensesMeals"><?php echo $currentBackup !== null ? ((int) $currentBackup['expenses'] . ' / ' . (int) $currentBackup['meals']) : '0 / 0'; ?></div>
+            </div>
+          </div>
+
+          <div class="alert-box info<?php echo $currentBackup !== null ? ' hidden' : ''; ?>" id="noBackupAlert" style="margin-bottom:0;">
+            No <code><?php echo e(BACKUP_FILE_NAME); ?></code> file found yet. Upload your first JSON backup exported from the Android app below.
+          </div>
+        </section>
+
+        <!-- Website Cache Management Card -->
+        <section class="admin-card" id="cacheManagementCard">
+          <h2 class="admin-card-title">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <polyline points="23 4 23 10 17 10"></polyline>
+              <polyline points="1 20 1 14 7 14"></polyline>
+              <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+            </svg>
+            Website Cache Management
+          </h2>
+          <p class="admin-card-desc">
+            Invalidate cached JSON responses so visitors always load the latest <strong><?php echo e(BACKUP_FILE_NAME); ?></strong> without needing Incognito mode.
+          </p>
+
+          <div class="cache-meta-grid">
+            <div class="backup-stat-tile">
+              <div class="backup-stat-label">Active Cache Version</div>
+              <div class="backup-stat-val" id="cacheVersionVal">v<?php echo e((string) ($cacheInfo['version'] ?? '1')); ?></div>
+            </div>
+            <div class="backup-stat-tile">
+              <div class="backup-stat-label">Last Cache Refresh</div>
+              <div class="backup-stat-val" id="cacheUpdatedAtVal"><?php echo e((string) ($cacheInfo['updatedAt'] ?? '--')); ?> (<?php echo e(formatCacheReasonLabel((string) ($cacheInfo['reason'] ?? 'initial'))); ?>)</div>
+            </div>
+          </div>
+
+          <div class="alert-box hidden" id="cacheActionBanner" role="status" aria-live="polite" style="margin-bottom:0;">
+            <span id="cacheActionText"></span>
+          </div>
+
+          <div class="cache-actions-row">
+            <button type="button" class="admin-cache-btn primary" id="clearCacheBtn">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M3 6h18"></path>
+                <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+                <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+              </svg>
+              Clear Website Cache
+            </button>
+            <button type="button" class="admin-cache-btn secondary" id="refreshDataAdminBtn">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" aria-hidden="true">
+                <polyline points="23 4 23 10 17 10"></polyline>
+                <polyline points="1 20 1 14 7 14"></polyline>
+                <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+              </svg>
+              Refresh Website Data
+            </button>
+          </div>
+
+          <p class="cache-safety-note">
+            Safe operation: Clearing website cache only updates <code>cache-version.json</code> and clears temporary/stat caches. It never deletes <code><?php echo e(BACKUP_FILE_NAME); ?></code> or any website files.
+          </p>
         </section>
 
         <!-- JSON Backup Upload Card -->
@@ -1009,14 +1139,148 @@ function formatBytesHuman(int $bytes): string
       var redirectNote = document.getElementById("uploadRedirectNote");
       var csrfInput = document.getElementById("csrfTokenInput");
 
+      var clearCacheBtn = document.getElementById("clearCacheBtn");
+      var refreshDataAdminBtn = document.getElementById("refreshDataAdminBtn");
+      var cacheActionBanner = document.getElementById("cacheActionBanner");
+      var cacheActionText = document.getElementById("cacheActionText");
+      var cacheVersionVal = document.getElementById("cacheVersionVal");
+      var cacheUpdatedAtVal = document.getElementById("cacheUpdatedAtVal");
+      var backupStatsGrid = document.getElementById("backupStatsGrid");
+      var noBackupAlert = document.getElementById("noBackupAlert");
+      var statUpdatedAt = document.getElementById("statUpdatedAt");
+      var statFileSize = document.getElementById("statFileSize");
+      var statMembersPeriods = document.getElementById("statMembersPeriods");
+      var statExpensesMeals = document.getElementById("statExpensesMeals");
+
       var MAX_BYTES = <?php echo (int) MAX_BACKUP_UPLOAD_BYTES; ?>;
       var selectedFile = null;
       var isUploading = false;
+      var isCacheActionBusy = false;
 
       function formatSize(bytes) {
         if (bytes < 1024) return bytes + " B";
         if (bytes < 1048576) return (bytes / 1024).toFixed(1) + " KB";
         return (bytes / 1048576).toFixed(2) + " MB";
+      }
+
+      function formatReasonLabel(reason) {
+        if (reason === "backup_upload") return "Backup Uploaded";
+        if (reason === "manual_clear") return "Manual Cache Clear";
+        return "Initial";
+      }
+
+      function showCacheBanner(type, msg) {
+        if (!cacheActionBanner || !cacheActionText) return;
+        cacheActionBanner.classList.remove("hidden", "error", "warning", "info", "success");
+        cacheActionBanner.classList.add(type === "error" ? "error" : "info");
+        if (type === "success") {
+          cacheActionBanner.style.background = "#e9f7ee";
+          cacheActionBanner.style.borderColor = "#a8dfb9";
+          cacheActionBanner.style.color = "#1b6b33";
+        } else {
+          cacheActionBanner.style.background = "";
+          cacheActionBanner.style.borderColor = "";
+          cacheActionBanner.style.color = "";
+        }
+        cacheActionText.textContent = msg;
+      }
+
+      function updateCacheInfoDom(info) {
+        if (!info || typeof info !== "object") return;
+        if (cacheVersionVal && info.version) {
+          cacheVersionVal.textContent = "v" + String(info.version);
+        }
+        if (cacheUpdatedAtVal && info.updatedAt) {
+          cacheUpdatedAtVal.textContent = String(info.updatedAt) + " (" + formatReasonLabel(info.reason) + ")";
+        }
+      }
+
+      function updateBackupStatsDom(info) {
+        if (!backupStatsGrid || !noBackupAlert) return;
+        if (!info || typeof info !== "object") {
+          backupStatsGrid.classList.add("hidden");
+          noBackupAlert.classList.remove("hidden");
+          return;
+        }
+        backupStatsGrid.classList.remove("hidden");
+        noBackupAlert.classList.add("hidden");
+        if (statUpdatedAt) statUpdatedAt.textContent = info.updatedAt || "--";
+        if (statFileSize) statFileSize.textContent = formatSize(Number(info.sizeBytes || 0));
+        if (statMembersPeriods) statMembersPeriods.textContent = String(info.members || 0) + " / " + String(info.periods || 0);
+        if (statExpensesMeals) statExpensesMeals.textContent = String(info.expenses || 0) + " / " + String(info.meals || 0);
+      }
+
+      function runCacheAction(actionName, busyLabel) {
+        if (isCacheActionBusy || isUploading) return;
+        isCacheActionBusy = true;
+        if (clearCacheBtn) clearCacheBtn.disabled = true;
+        if (refreshDataAdminBtn) refreshDataAdminBtn.disabled = true;
+        showCacheBanner("info", busyLabel);
+
+        var body = new FormData();
+        body.append("csrf_token", csrfInput.value);
+        body.append("action", actionName);
+
+        var url = "cache.php?v=" + Date.now() + "_" + Math.random().toString(36).slice(2, 8);
+        fetch(url, {
+          method: "POST",
+          body: body,
+          cache: "no-store",
+          credentials: "same-origin",
+          headers: {
+            "X-CSRF-Token": csrfInput.value,
+            Accept: "application/json",
+            "Cache-Control": "no-cache"
+          }
+        })
+          .then(function (resp) {
+            return resp.text().then(function (txt) {
+              var parsed = null;
+              try {
+                parsed = JSON.parse(txt);
+              } catch (_e) {
+                parsed = null;
+              }
+              return { status: resp.status, ok: resp.ok, parsed: parsed };
+            });
+          })
+          .then(function (result) {
+            if (result.parsed && result.parsed.cacheInfo) {
+              updateCacheInfoDom(result.parsed.cacheInfo);
+            }
+            if (result.parsed && Object.prototype.hasOwnProperty.call(result.parsed, "backupInfo")) {
+              updateBackupStatsDom(result.parsed.backupInfo);
+            }
+
+            if (result.ok && result.parsed && result.parsed.success === true) {
+              showCacheBanner("success", result.parsed.message || "Action completed successfully.");
+            } else {
+              var errMessage = (result.parsed && result.parsed.message)
+                ? result.parsed.message
+                : "Server returned an unexpected response (HTTP " + result.status + "). Please reload and try again.";
+              showCacheBanner("error", errMessage);
+            }
+          })
+          .catch(function () {
+            showCacheBanner("error", "Network error while contacting server. Please check your connection and try again.");
+          })
+          .finally(function () {
+            isCacheActionBusy = false;
+            if (clearCacheBtn) clearCacheBtn.disabled = false;
+            if (refreshDataAdminBtn) refreshDataAdminBtn.disabled = false;
+          });
+      }
+
+      if (clearCacheBtn) {
+        clearCacheBtn.addEventListener("click", function () {
+          runCacheAction("clear_cache", "Clearing website cache and updating cache version...");
+        });
+      }
+
+      if (refreshDataAdminBtn) {
+        refreshDataAdminBtn.addEventListener("click", function () {
+          runCacheAction("refresh_data", "Bypassing cache and loading latest MesserHisab_Backup.json info...");
+        });
       }
 
       function showError(msg) {
@@ -1127,6 +1391,8 @@ function formatBytesHuman(int $bytes): string
         isUploading = true;
         uploadBtn.disabled = true;
         clearFileBtn.disabled = true;
+        if (clearCacheBtn) clearCacheBtn.disabled = true;
+        if (refreshDataAdminBtn) refreshDataAdminBtn.disabled = true;
         progressBox.classList.remove("hidden");
         progressLabel.textContent = "Uploading JSON backup...";
         progressPercent.textContent = "0%";
@@ -1137,8 +1403,10 @@ function formatBytesHuman(int $bytes): string
         formData.append("backup_file", selectedFile, selectedFile.name);
 
         var xhr = new XMLHttpRequest();
-        xhr.open("POST", "upload.php", true);
+        xhr.open("POST", "upload.php?v=" + Date.now(), true);
+        xhr.withCredentials = true;
         xhr.setRequestHeader("X-CSRF-Token", csrfInput.value);
+        xhr.setRequestHeader("Cache-Control", "no-cache");
         xhr.timeout = 60000;
 
         xhr.upload.onprogress = function (evt) {
@@ -1165,11 +1433,23 @@ function formatBytesHuman(int $bytes): string
             progressPercent.textContent = "100%";
             progressLabel.textContent = "Completed";
 
+            if (parsed.backupInfo) {
+              updateBackupStatsDom(parsed.backupInfo);
+            }
+            if (parsed.cacheInfo) {
+              updateCacheInfoDom(parsed.cacheInfo);
+            }
+
             successTitle.textContent = parsed.titleBn || "ব্যাকআপ সফলভাবে আপডেট হয়েছে!";
             successSub.textContent = parsed.subtitleBn || "আপনার Website-এর তথ্য এখন সর্বশেষ Backup অনুযায়ী আপডেট হয়েছে।";
             successBox.classList.remove("hidden");
 
-            var targetUrl = parsed.redirectUrl || "../";
+            var baseTarget = parsed.redirectUrl || "../";
+            var verSuffix = (parsed.cacheInfo && parsed.cacheInfo.version)
+              ? encodeURIComponent(String(parsed.cacheInfo.version))
+              : String(Date.now());
+            var sep = baseTarget.indexOf("?") === -1 ? "?" : "&";
+            var targetUrl = baseTarget + sep + "v=" + verSuffix;
             redirectNote.textContent = "Redirecting to website in 2 seconds...";
             setTimeout(function () {
               window.location.href = targetUrl;
@@ -1178,6 +1458,8 @@ function formatBytesHuman(int $bytes): string
             isUploading = false;
             uploadBtn.disabled = false;
             clearFileBtn.disabled = false;
+            if (clearCacheBtn) clearCacheBtn.disabled = false;
+            if (refreshDataAdminBtn) refreshDataAdminBtn.disabled = false;
             progressBox.classList.add("hidden");
             var errMsg = (parsed && parsed.message)
               ? parsed.message
@@ -1190,6 +1472,8 @@ function formatBytesHuman(int $bytes): string
           isUploading = false;
           uploadBtn.disabled = false;
           clearFileBtn.disabled = false;
+          if (clearCacheBtn) clearCacheBtn.disabled = false;
+          if (refreshDataAdminBtn) refreshDataAdminBtn.disabled = false;
           progressBox.classList.add("hidden");
           showError("Network error while uploading backup. Please check your connection and try again.");
         };
@@ -1198,6 +1482,8 @@ function formatBytesHuman(int $bytes): string
           isUploading = false;
           uploadBtn.disabled = false;
           clearFileBtn.disabled = false;
+          if (clearCacheBtn) clearCacheBtn.disabled = false;
+          if (refreshDataAdminBtn) refreshDataAdminBtn.disabled = false;
           progressBox.classList.add("hidden");
           showError("Upload timed out. Please try again.");
         };

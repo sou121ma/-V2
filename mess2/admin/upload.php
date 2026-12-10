@@ -263,14 +263,20 @@ try {
     ]);
 }
 
+// Automatically invalidate website cache version so all visitors fetch the newly uploaded backup
+$cacheInfo = bumpCacheVersion('backup_upload');
+$backupMeta = getCurrentBackupMetadata();
+
 sendUploadJson(200, [
     'success'     => true,
     'titleBn'     => 'ব্যাকআপ সফলভাবে আপডেট হয়েছে!',
     'subtitleBn'  => 'আপনার Website-এর তথ্য এখন সর্বশেষ Backup অনুযায়ী আপডেট হয়েছে।',
     'filename'    => BACKUP_FILE_NAME,
-    'sizeBytes'   => strlen($cleanJson),
-    'updatedAt'   => date('d M Y, h:i A'),
+    'sizeBytes'   => $backupMeta['sizeBytes'] ?? strlen($cleanJson),
+    'updatedAt'   => $backupMeta['updatedAt'] ?? date('d M Y, h:i A'),
     'redirectUrl' => '../',
+    'cacheInfo'   => $cacheInfo,
+    'backupInfo'  => $backupMeta,
     'summary'     => [
         'members'  => count($decoded['teamMembers']),
         'periods'  => count($decoded['mealPeriods']),

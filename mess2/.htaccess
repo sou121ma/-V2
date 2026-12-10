@@ -17,14 +17,22 @@ DirectoryIndex index.html index.php
     </IfModule>
 </FilesMatch>
 
-# Prevent browser/proxy caching of MesserHisab_Backup.json so visitors always see the latest backup
-<Files "MesserHisab_Backup.json">
+# Prevent stale browser/proxy caching of JSON backups, cache version metadata, and HTML entry page
+<FilesMatch "^(MesserHisab_Backup\.json|cache-version\.json|index\.html)$">
     <IfModule mod_headers.c>
         Header always set Cache-Control "no-store, no-cache, must-revalidate, max-age=0"
         Header always set Pragma "no-cache"
         Header always set Expires "0"
     </IfModule>
-</Files>
+</FilesMatch>
+
+# Force browsers to revalidate JS/CSS so updated script.js is never stuck in stale browser cache
+<FilesMatch "^(script\.js|style\.css)$">
+    <IfModule mod_headers.c>
+        Header always set Cache-Control "no-cache, must-revalidate, max-age=0"
+        Header always set Pragma "no-cache"
+    </IfModule>
+</FilesMatch>
 
 # Baseline security headers
 <IfModule mod_headers.c>

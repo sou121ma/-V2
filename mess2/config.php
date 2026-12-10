@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 /**
- * মেসের হিসাব V2 (Messer Hisab) — Server-Side Admin & Backup Configuration
+ * মেসের হিসাব V2 (Messer Hisab) — Server-Side Admin, Backup & Cache Configuration
  *
  * No MySQL, no external database, and no third-party dependencies required.
  * This file is protected from direct public HTTP access by .htaccess and the guard below.
@@ -41,19 +41,38 @@ $ADMIN_USERNAME = 'admin';
 $ADMIN_PASSWORD_HASH = ''; // Optional: paste password_hash('your_password', PASSWORD_DEFAULT) here
 
 // ============================================================================
-// Fixed Backup File Settings (Never user-controlled)
+// Fixed Backup & Cache Version Settings (Never user-controlled)
 // ============================================================================
 
 define('APP_DISPLAY_NAME', 'মেসের হিসাব V2');
 define('BACKUP_FILE_NAME', 'MesserHisab_Backup.json');
 define('BACKUP_DATA_DIR', __DIR__);
 define('BACKUP_FILE_PATH', BACKUP_DATA_DIR . DIRECTORY_SEPARATOR . BACKUP_FILE_NAME);
+define('CACHE_VERSION_FILE', BACKUP_DATA_DIR . DIRECTORY_SEPARATOR . 'cache-version.json');
 define('ADMIN_CREDENTIALS_FILE', BACKUP_DATA_DIR . DIRECTORY_SEPARATOR . '.admin_credentials.php');
 define('MAX_BACKUP_UPLOAD_BYTES', 10 * 1024 * 1024); // 10 MB
 
 // ============================================================================
-// Shared Security, Session, CSRF & Validation Helpers
+// Shared HTTP No-Cache, Security, Session, CSRF & Validation Helpers
 // ============================================================================
+
+function sendNoCacheHeaders(): void
+{
+    header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+    header('Pragma: no-cache');
+    header('Expires: 0');
+    header('Surrogate-Control: no-store');
+    header('X-Content-Type-Options: nosniff');
+}
+
+function sendJsonResponse(int $statusCode, array $payload): void
+{
+    http_response_code($statusCode);
+    header('Content-Type: application/json; charset=utf-8');
+    sendNoCacheHeaders();
+    echo json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    exit;
+}
 
 function isHttpsRequest(): bool
 {
@@ -237,8 +256,105 @@ function validateMesserHisabBackup($decoded): ?string
     return null;
 }
 
+/**
+ * Returns the active cache-version metadata from cache-version.json (or falls back safely
+ * to the backup file modification time if cache-version.json does not exist yet).
+ */
+function getCacheVersionInfo(): array
+{
+    clearstatcache(true, CACHE_VERSION_FILE);
+    clearstatcache(true, BACKUP_FILE_PATH);
+
+    if (is_file(CACHE_VERSION_FILE) && is_readable(CACHE_VERSION_FILE)) {
+        $raw = @file_get_contents(CACHE_VERSION_FILE);
+        if (is_string($raw) && trim($raw) !== '') {
+            $parsed = json_decode($raw, true);
+            if (is_array($parsed) && !empty($parsed['version'])) {
+                return [
+                    'version'       => (string) $parsed['version'],
+                    'updatedAt'     => (string) ($parsed['updatedAt'] ?? '-'),
+                    'updatedAtUnix' => (int) ($parsed['updatedAtUnix'] ?? 0),
+                    'reason'        => (string) ($parsed['reason'] ?? 'initialized'),
+                ];
+            }
+        }
+    }
+
+    $mtime = is_file(BACKUP_FILE_PATH) ? (int) @filemtime(BACKUP_FILE_PATH) : time();
+    return [
+        'version'       => (string) $mtime,
+        'updatedAt'     => $mtime > 0 ? date('d M Y, h:i:s A', $mtime) : '-',
+        'updatedAtUnix' => $mtime,
+        'reason'        => 'default',
+    ];
+}
+
+/**
+ * Updates the website cache-version identifier atomically and cleans up any stray
+ * temporary upload artifacts. NEVER deletes MesserHisab_Backup.json or site files.
+ */
+function bumpCacheVersion(string $reason = 'manual_clear'): array
+{
+    $nowUnix = time();
+    $newInfo = [
+        'version'       => $nowUnix . '-' . bin2hex(random_bytes(4)),
+        'updatedAt'     => date('d M Y, h:i:s A', $nowUnix),
+        'updatedAtUnix' => $nowUnix,
+        'reason'        => $reason,
+    ];
+
+    $encoded = json_encode($newInfo, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT);
+    $written = false;
+
+    if (is_string($encoded) && is_dir(BACKUP_DATA_DIR) && is_writable(BACKUP_DATA_DIR)) {
+        $tmpPath = BACKUP_DATA_DIR . DIRECTORY_SEPARATOR . '.cache_ver_' . bin2hex(random_bytes(6)) . '.tmp';
+        if (@file_put_contents($tmpPath, $encoded, LOCK_EX) !== false) {
+            @chmod($tmpPath, 0644);
+            if (@rename($tmpPath, CACHE_VERSION_FILE)) {
+                $written = true;
+            } else {
+                $written = (@file_put_contents(CACHE_VERSION_FILE, $encoded, LOCK_EX) !== false);
+                @chmod(CACHE_VERSION_FILE, 0644);
+                @unlink($tmpPath);
+            }
+        } else {
+            @unlink($tmpPath);
+        }
+    }
+
+    // Safely clean ONLY leftover temporary upload files (never MesserHisab_Backup.json or site files)
+    $removedTempCount = 0;
+    $tempPattern = BACKUP_DATA_DIR . DIRECTORY_SEPARATOR . '.' . BACKUP_FILE_NAME . '.tmp.*';
+    $staleTemps = @glob($tempPattern);
+    if (is_array($staleTemps)) {
+        foreach ($staleTemps as $stalePath) {
+            if (is_file($stalePath) && @unlink($stalePath)) {
+                $removedTempCount++;
+            }
+        }
+    }
+
+    // Clear PHP file stat cache and invalidate OPcache for backup-data.php if enabled on host
+    clearstatcache(true);
+    if (function_exists('opcache_invalidate')) {
+        $deliveryScript = BACKUP_DATA_DIR . DIRECTORY_SEPARATOR . 'backup-data.php';
+        if (is_file($deliveryScript)) {
+            @opcache_invalidate($deliveryScript, true);
+        }
+    }
+
+    $newInfo['persisted'] = $written;
+    $newInfo['cleanedTempFiles'] = $removedTempCount;
+    return $newInfo;
+}
+
+/**
+ * Reads and validates MesserHisab_Backup.json directly from disk (bypassing stat cache).
+ * Returns metadata summary array or null if missing/unreadable.
+ */
 function getCurrentBackupMetadata(): ?array
 {
+    clearstatcache(true, BACKUP_FILE_PATH);
     if (!is_file(BACKUP_FILE_PATH) || !is_readable(BACKUP_FILE_PATH)) {
         return null;
     }
@@ -246,16 +362,28 @@ function getCurrentBackupMetadata(): ?array
     $size = @filesize(BACKUP_FILE_PATH);
     $mtime = @filemtime(BACKUP_FILE_PATH);
     $raw = @file_get_contents(BACKUP_FILE_PATH);
-    $parsed = is_string($raw) ? json_decode($raw, true) : null;
+    if (!is_string($raw)) {
+        return null;
+    }
+
+    if (strncmp($raw, "\xEF\xBB\xBF", 3) === 0) {
+        $raw = substr($raw, 3);
+    }
+
+    $parsed = json_decode($raw, true);
+    $isValid = is_array($parsed) && validateMesserHisabBackup($parsed) === null;
 
     return [
-        'exists'    => true,
-        'filename'  => BACKUP_FILE_NAME,
-        'sizeBytes' => is_int($size) ? $size : 0,
-        'updatedAt' => is_int($mtime) ? date('d M Y, h:i A', $mtime) : '-',
-        'members'   => is_array($parsed['teamMembers'] ?? null) ? count($parsed['teamMembers']) : 0,
-        'periods'   => is_array($parsed['mealPeriods'] ?? null) ? count($parsed['mealPeriods']) : 0,
-        'expenses'  => is_array($parsed['marketExpenses'] ?? null) ? count($parsed['marketExpenses']) : 0,
-        'meals'     => is_array($parsed['mealEntries'] ?? null) ? count($parsed['mealEntries']) : 0,
+        'exists'        => true,
+        'valid'         => $isValid,
+        'filename'      => BACKUP_FILE_NAME,
+        'sizeBytes'     => is_int($size) ? $size : 0,
+        'updatedAt'     => is_int($mtime) ? date('d M Y, h:i A', $mtime) : '-',
+        'updatedAtUnix' => is_int($mtime) ? $mtime : 0,
+        'schemaVersion' => is_array($parsed) ? (int) ($parsed['schemaVersion'] ?? 1) : 0,
+        'members'       => is_array($parsed['teamMembers'] ?? null) ? count($parsed['teamMembers']) : 0,
+        'periods'       => is_array($parsed['mealPeriods'] ?? null) ? count($parsed['mealPeriods']) : 0,
+        'expenses'      => is_array($parsed['marketExpenses'] ?? null) ? count($parsed['marketExpenses']) : 0,
+        'meals'         => is_array($parsed['mealEntries'] ?? null) ? count($parsed['mealEntries']) : 0,
     ];
 }
