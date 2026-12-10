@@ -108,6 +108,48 @@ object FileShareUtils {
         return file
     }
 
+    fun shareExistingBackupFile(context: Context, file: File) {
+        if (!file.exists()) {
+            Toast.makeText(context, "Backup ফাইলটি পাওয়া যায়নি", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val uri = fileUri(context, file)
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "application/json"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, file.name)
+            putExtra(Intent.EXTRA_TEXT, "মেসের হিসাব V2 - ${file.name}")
+            clipData = ClipData.newRawUri(file.name, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(intent, "Backup ফাইল শেয়ার করুন").apply {
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        runCatching {
+            startSafely(context, chooser)
+        }.onFailure {
+            Toast.makeText(context, "শেয়ার অ্যাপ খোলা যায়নি। Save to Phone ব্যবহার করুন।", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    fun openWebsiteUrl(context: Context, url: String): Boolean {
+        val validated = com.example.service.WebsiteUrlValidator.validate(url)
+        if (validated !is com.example.service.WebsiteUrlValidationResult.Valid) {
+            Toast.makeText(context, "সঠিক Website Admin URL দিন।", Toast.LENGTH_SHORT).show()
+            return false
+        }
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(validated.normalizedUrl)).apply {
+            addCategory(Intent.CATEGORY_BROWSABLE)
+        }
+        return runCatching {
+            startSafely(context, intent)
+            true
+        }.getOrElse {
+            Toast.makeText(context, "Browser-এ Website Admin Panel খোলা যায়নি।", Toast.LENGTH_SHORT).show()
+            false
+        }
+    }
+
     fun openExternalUrl(context: Context, url: String, fallbackError: String) {
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
         runCatching {

@@ -18,16 +18,18 @@ import com.example.domain.FinancialCalculator
 import com.example.domain.PeriodFinancialSummary
 import com.example.service.BackupRestoreService
 import com.example.service.BackupValidationResult
-import com.example.service.DatabaseConfig
-import com.example.service.DatabaseConfigStore
-import com.example.service.DatabaseSyncException
-import com.example.service.DatabaseSyncRepository
 import com.example.service.ParsedBackup
 import com.example.service.PdfExportService
 import com.example.service.StorageManagerService
 import com.example.service.StorageStats
-import com.example.service.SyncFailureType
+import com.example.service.WebsiteConfig
+import com.example.service.WebsiteConfigStore
+import com.example.service.WebsiteSyncRepository
+import com.example.service.WebsiteUploadResult
+import com.example.service.WebsiteUrlValidationResult
+import com.example.service.WebsiteUrlValidator
 import com.example.util.FileShareUtils
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -50,22 +52,28 @@ sealed class ProfileState {
 
 sealed class WebUploadStatus {
     data object Idle : WebUploadStatus()
-    data object Connecting : WebUploadStatus()
     data object CreatingBackup : WebUploadStatus()
     data object Uploading : WebUploadStatus()
-    data class Success(val uploadedAt: Long) : WebUploadStatus()
-    data class ConnectionFailed(val errorDetail: String? = null) : WebUploadStatus()
-    data class Failed(val errorDetail: String? = null) : WebUploadStatus()
+    data class Success(
+        val uploadedAt: Long,
+        val backupFilePath: String,
+        val message: String
+    ) : WebUploadStatus()
+    data class ManualUploadRequired(
+        val backupFilePath: String,
+        val adminPanelUrl: String,
+        val reason: String,
+        val generatedAt: Long
+    ) : WebUploadStatus()
+    data class Failed(
+        val errorDetail: String,
+        val backupFilePath: String? = null,
+        val adminPanelUrl: String? = null,
+        val isAuthError: Boolean = false
+    ) : WebUploadStatus()
 
     val isInProgress: Boolean
-        get() = this is Connecting || this is CreatingBackup || this is Uploading
-}
-
-sealed class ConnectionTestState {
-    data object Idle : ConnectionTestState()
-    data object Testing : ConnectionTestState()
-    data class Success(val message: String) : ConnectionTestState()
-    data class Failed(val message: String) : ConnectionTestState()
+        get() = this is CreatingBackup || this is Uploading
 }
 
 data class DashboardUiState(
@@ -85,13 +93,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val pdfService = PdfExportService(application)
     private val backupService = BackupRestoreService(db)
     private val storageService = StorageManagerService(application)
-    private val databaseConfigStore = DatabaseConfigStore(application)
-    private val databaseSyncRepository by lazy {
-        DatabaseSyncRepository(application, databaseConfigStore)
-    }
+    private val websiteConfigStore = WebsiteConfigStore(application)
+    private val websiteSyncRepository = WebsiteSyncRepository(application)
 
     private val _toastEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val toastEvents: SharedFlow<String> = _toastEvents.asSharedFlow()
+
+    private val _openBrowserEvents = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val openBrowserEvents: SharedFlow<String> = _openBrowserEvents.asSharedFlow()
 
     private val _selectedPeriodId = MutableStateFlow<Long?>(null)
     val selectedPeriodId: StateFlow<Long?> = _selectedPeriodId.asStateFlow()
@@ -110,11 +119,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _webUploadStatus = MutableStateFlow<WebUploadStatus>(WebUploadStatus.Idle)
     val webUploadStatus: StateFlow<WebUploadStatus> = _webUploadStatus.asStateFlow()
 
-    private val _databaseConfig = MutableStateFlow<DatabaseConfig?>(databaseConfigStore.loadConfig())
-    val databaseConfig: StateFlow<DatabaseConfig?> = _databaseConfig.asStateFlow()
-
-    private val _connectionTestState = MutableStateFlow<ConnectionTestState>(ConnectionTestState.Idle)
-    val connectionTestState: StateFlow<ConnectionTestState> = _connectionTestState.asStateFlow()
+    private val _websiteConfig = MutableStateFlow<WebsiteConfig?>(websiteConfigStore.loadConfig())
+    val websiteConfig: StateFlow<WebsiteConfig?> = _websiteConfig.asStateFlow()
 
     val profileState: StateFlow<ProfileState> = repository.userProfile
         .combine(MutableStateFlow(true)) { profile, _ ->
@@ -484,101 +490,162 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun resetConnectionTestState() {
-        _connectionTestState.value = ConnectionTestState.Idle
+    fun saveWebsiteConfig(
+        config: WebsiteConfig,
+        uploadAfterSave: Boolean = false
+    ): WebsiteUrlValidationResult {
+        val validation = WebsiteUrlValidator.validate(config.adminPanelUrl)
+        if (validation is WebsiteUrlValidationResult.Invalid) {
+            return validation
+        }
+        val normalized = (validation as WebsiteUrlValidationResult.Valid).normalizedUrl
+        val toSave = config.copy(
+            adminPanelUrl = normalized,
+            adminUsername = config.adminUsername.trim()
+        )
+        websiteConfigStore.saveConfig(toSave)
+        _websiteConfig.value = websiteConfigStore.loadConfig() ?: toSave
+        _toastEvents.tryEmit("Website Admin URL সফলভাবে সংরক্ষিত হয়েছে")
+        if (uploadAfterSave) {
+            startUpdateToWeb()
+        }
+        return validation
     }
 
-    fun testDatabaseConnection(config: DatabaseConfig) {
-        if (_connectionTestState.value is ConnectionTestState.Testing) return
+    fun clearWebsiteConfig() {
+        websiteConfigStore.clearConfig()
+        _websiteConfig.value = null
+        _webUploadStatus.value = WebUploadStatus.Idle
+        _toastEvents.tryEmit("Website URL Configuration মুছে ফেলা হয়েছে")
+    }
+
+    fun dismissWebUploadStatus() {
+        if (!_webUploadStatus.value.isInProgress) {
+            _webUploadStatus.value = WebUploadStatus.Idle
+        }
+    }
+
+    fun copyLocalBackupToUri(backupFilePath: String, targetUri: Uri) {
         viewModelScope.launch {
-            _connectionTestState.value = ConnectionTestState.Testing
-            val result = databaseSyncRepository.testConnection(config)
-            result.onSuccess { message ->
-                _databaseConfig.value = databaseConfigStore.loadConfig() ?: _databaseConfig.value
-                _connectionTestState.value = ConnectionTestState.Success(message)
-            }.onFailure { err ->
-                _connectionTestState.value = ConnectionTestState.Failed(
-                    err.message?.takeIf { it.isNotBlank() } ?: "Unable to connect to Aiven MySQL."
-                )
+            try {
+                val sourceFile = File(backupFilePath)
+                if (!sourceFile.exists()) {
+                    _toastEvents.tryEmit("Backup ফাইলটি পাওয়া যায়নি। আবার Update to Web চাপুন।")
+                    return@launch
+                }
+                withContext(Dispatchers.IO) {
+                    val bytes = sourceFile.readBytes()
+                    getApplication<Application>().contentResolver.openOutputStream(targetUri)?.use { out ->
+                        out.write(bytes)
+                        out.flush()
+                    } ?: error("Output stream unavailable")
+                }
+                _toastEvents.tryEmit("${WebsiteSyncRepository.FIXED_BACKUP_FILE_NAME} ফোনে সেভ হয়েছে! Admin Panel-এ গিয়ে upload করুন।")
+            } catch (e: Exception) {
+                _toastEvents.tryEmit("Backup সেভ করতে সমস্যা হয়েছে: ${e.localizedMessage ?: "Error"}")
             }
         }
     }
 
-    fun saveDatabaseConfig(config: DatabaseConfig, uploadAfterSave: Boolean = false) {
-        databaseConfigStore.saveConfig(config)
-        _databaseConfig.value = databaseConfigStore.loadConfig() ?: config
-        _connectionTestState.value = ConnectionTestState.Idle
-        _toastEvents.tryEmit("Database Configuration নিরাপদে সংরক্ষিত হয়েছে")
-        if (uploadAfterSave) {
-            uploadBackupToWeb()
-        }
-    }
-
-    fun clearDatabaseConfig() {
-        databaseConfigStore.clearConfig()
-        _databaseConfig.value = null
-        _webUploadStatus.value = WebUploadStatus.Idle
-        _connectionTestState.value = ConnectionTestState.Idle
-        _toastEvents.tryEmit("Database Configuration মুছে ফেলা হয়েছে")
-    }
-
-    fun uploadBackupToWeb() {
+    fun startUpdateToWeb() {
         if (_webUploadStatus.value.isInProgress) return
-        val config = _databaseConfig.value
-        if (config == null || !config.isConfigured) {
-            _webUploadStatus.value = WebUploadStatus.ConnectionFailed("Database configuration required.")
+        val config = _websiteConfig.value ?: websiteConfigStore.loadConfig()
+        if (config == null || !config.isUrlConfigured) {
+            _toastEvents.tryEmit("প্রথমে Website Admin URL configure করুন।")
             return
         }
 
         viewModelScope.launch {
-            // Stage 1: Connect directly to Aiven MySQL over TLS
-            _webUploadStatus.value = WebUploadStatus.Connecting
-            val connectionCheck = databaseSyncRepository.testConnection(config)
-            if (connectionCheck.isFailure) {
-                val detail = connectionCheck.exceptionOrNull()?.message
-                _webUploadStatus.value = WebUploadStatus.ConnectionFailed(detail)
-                _toastEvents.tryEmit("Database Connection Failed.")
-                return@launch
-            }
-
-            // Refresh config in case TLS server fingerprint was pinned during first handshake
-            val activeConfig = databaseConfigStore.loadConfig() ?: config
-            _databaseConfig.value = activeConfig
-
-            // Stage 2: Generate and validate the latest JSON backup (local Room data untouched)
+            // Stage 1: Generate and validate the latest JSON backup (local Room data & previous backups preserved)
             _webUploadStatus.value = WebUploadStatus.CreatingBackup
             val jsonContent = try {
                 withContext(Dispatchers.IO) {
                     backupService.exportBackupJson()
                 }
             } catch (e: Exception) {
-                _webUploadStatus.value = WebUploadStatus.Failed(e.localizedMessage)
-                _toastEvents.tryEmit("Upload Failed – Please Try Again.")
+                _webUploadStatus.value = WebUploadStatus.Failed(
+                    errorDetail = "JSON Backup তৈরি করা যায়নি: ${e.localizedMessage ?: "Error"}",
+                    adminPanelUrl = config.adminPanelUrl
+                )
+                _toastEvents.tryEmit("Backup upload করা যায়নি। আবার চেষ্টা করুন অথবা manually upload করুন।")
                 return@launch
             }
 
-            val validation = DatabaseSyncRepository.validateJsonBeforeUpload(jsonContent)
+            val validation = WebsiteSyncRepository.validateJsonBeforeUpload(jsonContent)
             if (validation.isFailure) {
-                _webUploadStatus.value = WebUploadStatus.Failed(validation.exceptionOrNull()?.message)
-                _toastEvents.tryEmit("Upload Failed – Please Try Again.")
+                _webUploadStatus.value = WebUploadStatus.Failed(
+                    errorDetail = validation.exceptionOrNull()?.message ?: "অবৈধ JSON ফরম্যাট।",
+                    adminPanelUrl = config.adminPanelUrl
+                )
+                _toastEvents.tryEmit("Backup upload করা যায়নি। আবার চেষ্টা করুন অথবা manually upload করুন।")
                 return@launch
             }
 
-            // Stage 3: UPSERT single backup record (MesserHisab_Backup.json) in Aiven MySQL
-            _webUploadStatus.value = WebUploadStatus.Uploading
-            val uploadResult = databaseSyncRepository.uploadLatestBackupJson(activeConfig, jsonContent)
+            // Save locally using the fixed filename MesserHisab_Backup.json
+            val savedFileResult = websiteSyncRepository.saveLocalWebBackup(jsonContent)
+            if (savedFileResult.isFailure) {
+                _webUploadStatus.value = WebUploadStatus.Failed(
+                    errorDetail = savedFileResult.exceptionOrNull()?.message ?: "Backup ফাইল সেভ করা যায়নি।",
+                    adminPanelUrl = config.adminPanelUrl
+                )
+                _toastEvents.tryEmit("Backup upload করা যায়নি। আবার চেষ্টা করুন অথবা manually upload করুন।")
+                return@launch
+            }
+            val backupFile = savedFileResult.getOrThrow()
+            refreshStorageStats()
 
-            uploadResult.onSuccess { timestamp ->
-                _webUploadStatus.value = WebUploadStatus.Success(timestamp)
-                _toastEvents.tryEmit("Successfully Updated to Web.")
-            }.onFailure { err ->
-                val syncErr = err as? DatabaseSyncException
-                if (syncErr?.failureType == SyncFailureType.CONNECTION) {
-                    _webUploadStatus.value = WebUploadStatus.ConnectionFailed(syncErr.message)
-                    _toastEvents.tryEmit("Database Connection Failed.")
-                } else {
-                    _webUploadStatus.value = WebUploadStatus.Failed(err.message)
-                    _toastEvents.tryEmit("Upload Failed – Please Try Again.")
+            // Stage 2: Check internet connectivity before attempting upload
+            if (!websiteSyncRepository.hasInternetConnection()) {
+                val offlineMsg = "ইন্টারনেট সংযোগ নেই। Backup ফাইলটি ফোনে সেভ করা হয়েছে।"
+                _webUploadStatus.value = WebUploadStatus.Failed(
+                    errorDetail = offlineMsg,
+                    backupFilePath = backupFile.absolutePath,
+                    adminPanelUrl = config.adminPanelUrl
+                )
+                _toastEvents.tryEmit(offlineMsg)
+                return@launch
+            }
+
+            // Stage 3: Attempt automatic upload when supported, or safely fall back to Admin Panel browser upload
+            _webUploadStatus.value = WebUploadStatus.Uploading
+            when (val result = websiteSyncRepository.attemptAutomaticUpload(config, jsonContent)) {
+                is WebsiteUploadResult.Uploaded -> {
+                    _webUploadStatus.value = WebUploadStatus.Success(
+                        uploadedAt = result.uploadedAt,
+                        backupFilePath = backupFile.absolutePath,
+                        message = result.serverMessage
+                    )
+                    _toastEvents.tryEmit("Backup successfully uploaded to website.")
+                }
+
+                is WebsiteUploadResult.ManualUploadRequired -> {
+                    _webUploadStatus.value = WebUploadStatus.ManualUploadRequired(
+                        backupFilePath = backupFile.absolutePath,
+                        adminPanelUrl = config.adminPanelUrl,
+                        reason = result.reason,
+                        generatedAt = System.currentTimeMillis()
+                    )
+                    _toastEvents.tryEmit("Backup তৈরি হয়েছে। Admin Panel-এ গিয়ে upload করুন।")
+                    _openBrowserEvents.tryEmit(config.adminPanelUrl)
+                }
+
+                is WebsiteUploadResult.AuthFailed -> {
+                    _webUploadStatus.value = WebUploadStatus.Failed(
+                        errorDetail = result.reason,
+                        backupFilePath = backupFile.absolutePath,
+                        adminPanelUrl = config.adminPanelUrl,
+                        isAuthError = true
+                    )
+                    _toastEvents.tryEmit("Backup upload করা যায়নি। আবার চেষ্টা করুন অথবা manually upload করুন।")
+                }
+
+                is WebsiteUploadResult.UploadFailed -> {
+                    _webUploadStatus.value = WebUploadStatus.Failed(
+                        errorDetail = result.reason,
+                        backupFilePath = backupFile.absolutePath,
+                        adminPanelUrl = config.adminPanelUrl
+                    )
+                    _toastEvents.tryEmit("Backup upload করা যায়নি। আবার চেষ্টা করুন অথবা manually upload করুন।")
                 }
             }
         }

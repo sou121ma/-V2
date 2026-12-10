@@ -23,16 +23,18 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Chat
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CleaningServices
-import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Payment
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Public
@@ -66,14 +68,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
+import com.example.R
 import com.example.data.local.entity.ExportedPdf
 import com.example.data.local.entity.UserProfile
+import com.example.service.WebsiteConfig
 import com.example.ui.components.ConfirmDestructiveDialog
 import com.example.ui.theme.AccentBlue
 import com.example.ui.theme.AppBackground
@@ -103,18 +109,19 @@ private const val DEV_UPI_ID = "dvideo121@okhdfcbank"
 fun SettingsScreen(
     profile: UserProfile?,
     viewModel: MainViewModel,
-    onOpenDatabaseConfig: () -> Unit
+    onOpenWebsiteConfig: () -> Unit
 ) {
     val context = LocalContext.current
     val storageStats by viewModel.storageStats.collectAsStateWithLifecycle()
     val pendingRestore by viewModel.pendingRestoreBackup.collectAsStateWithLifecycle()
     val allPdfs by viewModel.allExportedPdfs.collectAsStateWithLifecycle()
-    val databaseConfig by viewModel.databaseConfig.collectAsStateWithLifecycle()
+    val websiteConfig by viewModel.websiteConfig.collectAsStateWithLifecycle()
 
     var showEditProfileDialog by remember { mutableStateOf(false) }
     var showBackupOptionsDialog by remember { mutableStateOf(false) }
     var showClearCacheDialog by remember { mutableStateOf(false) }
     var showHelpMeDialog by remember { mutableStateOf(false) }
+    var showVisitAdminUrlDialog by remember { mutableStateOf(false) }
     var pdfPendingDelete by remember { mutableStateOf<ExportedPdf?>(null) }
 
     val createBackupLauncher = rememberLauncherForActivityResult(
@@ -147,7 +154,7 @@ fun SettingsScreen(
         ) {
             Column {
                 Text("Settings", style = MaterialTheme.typography.headlineSmall, color = PureWhite)
-                Text("প্রোফাইল, Backup & Restore, Storage এবং Developer", style = MaterialTheme.typography.bodySmall, color = SoftBlueSurface)
+                Text("প্রোফাইল, Backup & Restore, Website, Storage ও Developer", style = MaterialTheme.typography.bodySmall, color = SoftBlueSurface)
             }
         }
 
@@ -228,52 +235,101 @@ fun SettingsScreen(
                             Text("Restore Data")
                         }
                     }
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = OutlineSubtle)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                }
+            }
+
+            // B2. Website URL Configuration & Visit Admin Panel
+            item {
+                val isUrlConfigured = websiteConfig?.isUrlConfigured == true
+                val configuredUrl = websiteConfig?.adminPanelUrl.orEmpty()
+
+                SettingsSectionCard(
+                    title = stringResource(R.string.website_url_config_title),
+                    icon = Icons.Default.Language
+                ) {
+                    Surface(
+                        color = if (isUrlConfigured) GetGreenBg else IceBlueSurface,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        val isConfigured = databaseConfig?.isConfigured == true
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Default.CloudDone,
-                                    contentDescription = null,
-                                    tint = if (isConfigured) GetGreen else TextSecondary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = if (isUrlConfigured) Icons.Default.CheckCircle else Icons.Default.Language,
+                                contentDescription = null,
+                                tint = if (isUrlConfigured) GetGreen else AccentBlue,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Aiven MySQL Database Sync",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = NavyPrimary
+                                    text = if (isUrlConfigured) "Configured Website Admin URL" else "Website URL সেট করা নেই",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = if (isUrlConfigured) GetGreen else NavyPrimary
+                                )
+                                Text(
+                                    text = if (isUrlConfigured) {
+                                        configuredUrl
+                                    } else {
+                                        stringResource(R.string.status_url_missing)
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            Text(
-                                text = if (isConfigured) {
-                                    databaseConfig?.displaySummary().orEmpty()
-                                } else {
-                                    "ডাটাবেস কনফিগার করা হয়নি"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary
-                            )
                         }
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+
+                    Button(
+                        onClick = {
+                            if (isUrlConfigured) {
+                                FileShareUtils.openWebsiteUrl(context, configuredUrl)
+                            } else {
+                                showVisitAdminUrlDialog = true
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("settings_visit_admin_panel_btn"),
+                        colors = ButtonDefaults.buttonColors(containerColor = NavyPrimary),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
                         Spacer(Modifier.width(8.dp))
-                        OutlinedButton(
-                            onClick = onOpenDatabaseConfig,
-                            modifier = Modifier.testTag("settings_database_config_btn"),
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                        ) {
-                            Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = if (isConfigured) "Update Config" else "Configure",
-                                style = MaterialTheme.typography.labelMedium
-                            )
-                        }
+                        Text(
+                            text = stringResource(R.string.visit_admin_panel),
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+                        )
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+
+                    OutlinedButton(
+                        onClick = onOpenWebsiteConfig,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("settings_website_config_btn"),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = NavyPrimary)
+                    ) {
+                        Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (isUrlConfigured) "Edit / Manage Website URL" else "Configure Website URL",
+                            style = MaterialTheme.typography.labelLarge
+                        )
                     }
                 }
             }
@@ -640,6 +696,24 @@ fun SettingsScreen(
             message = "\"${pdf.fileName}\" মুছে ফেলতে চান?",
             onDismiss = { pdfPendingDelete = null },
             onConfirm = { viewModel.deleteExportedPdf(pdf) }
+        )
+    }
+
+    if (showVisitAdminUrlDialog) {
+        WebsiteUrlConfigDialog(
+            initialUrl = websiteConfig?.adminPanelUrl.orEmpty(),
+            title = "Website Admin URL Configure করুন",
+            subtitle = "Admin Panel খুলতে প্রথমে আপনার Website Admin Panel URL সংরক্ষণ করুন।",
+            confirmLabel = "Save & Open Admin Panel",
+            onDismiss = { showVisitAdminUrlDialog = false },
+            onSaveUrl = { normalizedUrl ->
+                showVisitAdminUrlDialog = false
+                viewModel.saveWebsiteConfig(
+                    config = WebsiteConfig(adminPanelUrl = normalizedUrl),
+                    uploadAfterSave = false
+                )
+                FileShareUtils.openWebsiteUrl(context, normalizedUrl)
+            }
         )
     }
 }

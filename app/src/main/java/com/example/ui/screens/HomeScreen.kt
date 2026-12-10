@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -24,6 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarMonth
@@ -35,11 +38,14 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Restaurant
+import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.TrendingDown
 import androidx.compose.material.icons.filled.TrendingUp
@@ -62,6 +68,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -73,6 +80,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -80,11 +88,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
-import com.example.service.DatabaseSyncRepository
 import com.example.data.local.entity.MealPeriod
 import com.example.data.local.entity.TeamMember
 import com.example.data.repository.MemberHistoryCheck
 import com.example.data.repository.OperationResult
+import com.example.service.WebsiteConfig
+import com.example.service.WebsiteSyncRepository
 import com.example.ui.components.ConfirmDestructiveDialog
 import com.example.ui.components.CreateTeamDialog
 import com.example.ui.components.EditMemberDialog
@@ -112,8 +121,10 @@ import com.example.ui.viewmodel.DashboardUiState
 import com.example.ui.viewmodel.MainViewModel
 import com.example.ui.viewmodel.WebUploadStatus
 import com.example.util.DateUtils
+import com.example.util.FileShareUtils
 import com.example.util.MoneyUtils
 import kotlinx.coroutines.launch
+import java.io.File
 import java.math.BigDecimal
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -123,10 +134,11 @@ fun HomeScreen(
     viewModel: MainViewModel,
     onOpenPeriodExpenses: (Long) -> Unit,
     onOpenPeriodBill: (Long) -> Unit,
-    onOpenDatabaseConfig: (Boolean) -> Unit
+    onOpenWebsiteConfig: (Boolean) -> Unit
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val databaseConfig by viewModel.databaseConfig.collectAsStateWithLifecycle()
+    val websiteConfig by viewModel.websiteConfig.collectAsStateWithLifecycle()
     val webUploadStatus by viewModel.webUploadStatus.collectAsStateWithLifecycle()
 
     var showCreateTeamDialog by remember { mutableStateOf(false) }
@@ -138,6 +150,25 @@ fun HomeScreen(
     var editingPeriod by remember { mutableStateOf<MealPeriod?>(null) }
     var periodDialogError by remember { mutableStateOf<String?>(null) }
     var periodPendingDelete by remember { mutableStateOf<MealPeriod?>(null) }
+
+    var showWebsiteUrlPromptDialog by remember { mutableStateOf(false) }
+    var pendingBackupPathForSave by remember { mutableStateOf<String?>(null) }
+
+    val saveWebBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        val path = pendingBackupPathForSave
+        pendingBackupPathForSave = null
+        if (uri != null && path != null) {
+            viewModel.copyLocalBackupToUri(path, uri)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.openBrowserEvents.collect { url ->
+            FileShareUtils.openWebsiteUrl(context, url)
+        }
+    }
 
     var memberSearchQuery by remember { mutableStateOf("") }
 
@@ -209,15 +240,25 @@ fun HomeScreen(
             item {
                 UpdateToWebCard(
                     uploadStatus = webUploadStatus,
-                    isDatabaseConfigured = databaseConfig?.isConfigured == true,
+                    configuredUrl = websiteConfig?.takeIf { it.isUrlConfigured }?.adminPanelUrl,
                     onUpdateClick = {
-                        if (databaseConfig?.isConfigured == true) {
-                            viewModel.uploadBackupToWeb()
+                        if (websiteConfig?.isUrlConfigured == true) {
+                            viewModel.startUpdateToWeb()
                         } else {
-                            onOpenDatabaseConfig(true)
+                            showWebsiteUrlPromptDialog = true
                         }
                     },
-                    onOpenDatabaseConfig = { onOpenDatabaseConfig(false) },
+                    onOpenWebsiteConfig = { onOpenWebsiteConfig(false) },
+                    onOpenAdminPanel = { url ->
+                        FileShareUtils.openWebsiteUrl(context, url)
+                    },
+                    onSaveBackupToPhone = { filePath ->
+                        pendingBackupPathForSave = filePath
+                        saveWebBackupLauncher.launch(WebsiteSyncRepository.FIXED_BACKUP_FILE_NAME)
+                    },
+                    onShareBackupFile = { filePath ->
+                        FileShareUtils.shareExistingBackupFile(context, File(filePath))
+                    },
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
                 )
             }
@@ -500,19 +541,38 @@ fun HomeScreen(
         )
     }
 
+    if (showWebsiteUrlPromptDialog) {
+        WebsiteUrlConfigDialog(
+            initialUrl = websiteConfig?.adminPanelUrl.orEmpty(),
+            title = "Website Admin URL Configure করুন",
+            subtitle = "প্রথমবার Update to Web করার জন্য আপনার Website Admin Panel URL দিন। Save করার পর ভবিষ্যতে আর জিজ্ঞাসা করা হবে না।",
+            confirmLabel = "Save & Update",
+            onDismiss = { showWebsiteUrlPromptDialog = false },
+            onSaveUrl = { normalizedUrl ->
+                showWebsiteUrlPromptDialog = false
+                viewModel.saveWebsiteConfig(
+                    config = WebsiteConfig(adminPanelUrl = normalizedUrl),
+                    uploadAfterSave = true
+                )
+            }
+        )
+    }
 }
 
 @Composable
 private fun UpdateToWebCard(
     uploadStatus: WebUploadStatus,
-    isDatabaseConfigured: Boolean,
+    configuredUrl: String?,
     onUpdateClick: () -> Unit,
-    onOpenDatabaseConfig: () -> Unit,
+    onOpenWebsiteConfig: () -> Unit,
+    onOpenAdminPanel: (String) -> Unit,
+    onSaveBackupToPhone: (String) -> Unit,
+    onShareBackupFile: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val isInProgress = uploadStatus.isInProgress
+    val isUrlConfigured = !configuredUrl.isNullOrBlank()
     val activeProgressLabel = when (uploadStatus) {
-        WebUploadStatus.Connecting -> stringResource(R.string.status_connecting)
         WebUploadStatus.CreatingBackup -> stringResource(R.string.status_creating_backup)
         WebUploadStatus.Uploading -> stringResource(R.string.status_uploading)
         else -> stringResource(R.string.btn_update_to_web)
@@ -577,31 +637,31 @@ private fun UpdateToWebCard(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = if (isDatabaseConfigured) {
-                                "${DatabaseSyncRepository.FIXED_BACKUP_FILE_NAME} • Aiven MySQL Ready"
+                            text = if (isUrlConfigured) {
+                                "${WebsiteSyncRepository.FIXED_BACKUP_FILE_NAME} • Website URL Ready"
                             } else {
-                                "Tap Update to Web to configure Aiven MySQL"
+                                stringResource(R.string.status_url_missing)
                             },
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (isDatabaseConfigured) GetGreen else TextSecondary,
+                            color = if (isUrlConfigured) GetGreen else TextSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
                         TextButton(
-                            onClick = onOpenDatabaseConfig,
+                            onClick = onOpenWebsiteConfig,
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                            modifier = Modifier.testTag("home_database_config_btn")
+                            modifier = Modifier.testTag("home_website_config_btn")
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Settings,
-                                contentDescription = stringResource(R.string.btn_database_config),
+                                imageVector = Icons.Default.Language,
+                                contentDescription = stringResource(R.string.website_url_config_title),
                                 tint = NavyPrimary,
                                 modifier = Modifier.size(14.dp)
                             )
                             Spacer(Modifier.width(4.dp))
                             Text(
-                                text = stringResource(R.string.btn_database_config),
+                                text = if (isUrlConfigured) "Website URL" else "Configure",
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = NavyPrimary
                             )
@@ -609,7 +669,6 @@ private fun UpdateToWebCard(
                     }
                 }
 
-                is WebUploadStatus.Connecting,
                 is WebUploadStatus.CreatingBackup,
                 is WebUploadStatus.Uploading -> {
                     Surface(
@@ -664,63 +723,105 @@ private fun UpdateToWebCard(
                                     color = GetGreen
                                 )
                                 Text(
-                                    text = "${DatabaseSyncRepository.FIXED_BACKUP_FILE_NAME} • ${DateUtils.formatTimestamp(uploadStatus.uploadedAt)}",
+                                    text = "${WebsiteSyncRepository.FIXED_BACKUP_FILE_NAME} • ${DateUtils.formatTimestamp(uploadStatus.uploadedAt)}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = TextSecondary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            TextButton(
-                                onClick = onOpenDatabaseConfig,
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
-                            ) {
-                                Text("Config", style = MaterialTheme.typography.labelSmall, color = NavyPrimary)
+                            if (!configuredUrl.isNullOrBlank()) {
+                                TextButton(
+                                    onClick = { onOpenAdminPanel(configuredUrl) },
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                                ) {
+                                    Text("Admin", style = MaterialTheme.typography.labelSmall, color = NavyPrimary)
+                                }
                             }
                         }
                     }
                 }
 
-                is WebUploadStatus.ConnectionFailed -> {
+                is WebUploadStatus.ManualUploadRequired -> {
                     Surface(
-                        color = PayRedBg,
-                        shape = RoundedCornerShape(10.dp),
+                        color = WarmAmberBg,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, WarmAmber.copy(alpha = 0.35f)),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("web_upload_status_connection_failed")
+                            .testTag("web_upload_status_manual")
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.ErrorOutline,
-                                contentDescription = null,
-                                tint = PayRed,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = stringResource(R.string.status_connection_failed),
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = PayRed
+                            Row(verticalAlignment = Alignment.Top) {
+                                Icon(
+                                    imageVector = Icons.Default.Info,
+                                    contentDescription = null,
+                                    tint = WarmAmber,
+                                    modifier = Modifier
+                                        .padding(top = 2.dp)
+                                        .size(18.dp)
                                 )
-                                uploadStatus.errorDetail?.takeIf { it.isNotBlank() }?.let { detail ->
+                                Spacer(Modifier.width(8.dp))
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = detail,
+                                        text = stringResource(R.string.status_manual_upload_required),
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = NavyPrimary
+                                    )
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        text = stringResource(R.string.status_manual_upload_detail),
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = TextSecondary,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
+                                        color = TextSecondary
+                                    )
+                                    Text(
+                                        text = "${WebsiteSyncRepository.FIXED_BACKUP_FILE_NAME} • ${DateUtils.formatTimestamp(uploadStatus.generatedAt)}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                        color = NavyPrimary
                                     )
                                 }
                             }
-                            TextButton(
-                                onClick = onOpenDatabaseConfig,
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Text("Config", style = MaterialTheme.typography.labelSmall, color = NavyPrimary)
+                                Button(
+                                    onClick = { onOpenAdminPanel(uploadStatus.adminPanelUrl) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("manual_open_admin_panel_btn"),
+                                    colors = ButtonDefaults.buttonColors(containerColor = NavyPrimary),
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Open Admin", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = { onSaveBackupToPhone(uploadStatus.backupFilePath) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("manual_save_backup_btn"),
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                                ) {
+                                    Icon(Icons.Default.SaveAlt, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Save File", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = { onShareBackupFile(uploadStatus.backupFilePath) },
+                                    modifier = Modifier.testTag("manual_share_backup_btn"),
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Icon(Icons.Default.Share, contentDescription = "Share Backup JSON", modifier = Modifier.size(15.dp))
+                                }
                             }
                         }
                     }
@@ -729,43 +830,85 @@ private fun UpdateToWebCard(
                 is WebUploadStatus.Failed -> {
                     Surface(
                         color = PayRedBg,
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("web_upload_status_failed")
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.ErrorOutline,
-                                contentDescription = null,
-                                tint = PayRed,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = stringResource(R.string.status_upload_failed),
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = PayRed
+                            Row(verticalAlignment = Alignment.Top) {
+                                Icon(
+                                    imageVector = Icons.Default.ErrorOutline,
+                                    contentDescription = null,
+                                    tint = PayRed,
+                                    modifier = Modifier
+                                        .padding(top = 2.dp)
+                                        .size(16.dp)
                                 )
-                                uploadStatus.errorDetail?.takeIf { it.isNotBlank() }?.let { detail ->
+                                Spacer(Modifier.width(8.dp))
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = detail,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = TextSecondary,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
+                                        text = stringResource(R.string.status_upload_failed),
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = PayRed
                                     )
+                                    if (uploadStatus.errorDetail.isNotBlank()) {
+                                        Text(
+                                            text = uploadStatus.errorDetail,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = TextSecondary,
+                                            maxLines = 3,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                TextButton(
+                                    onClick = onOpenWebsiteConfig,
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                                ) {
+                                    Text("URL", style = MaterialTheme.typography.labelSmall, color = NavyPrimary)
                                 }
                             }
-                            TextButton(
-                                onClick = onOpenDatabaseConfig,
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
-                            ) {
-                                Text("Config", style = MaterialTheme.typography.labelSmall, color = NavyPrimary)
+
+                            if (uploadStatus.backupFilePath != null) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    val targetUrl = uploadStatus.adminPanelUrl ?: configuredUrl
+                                    if (!targetUrl.isNullOrBlank()) {
+                                        OutlinedButton(
+                                            onClick = { onOpenAdminPanel(targetUrl) },
+                                            modifier = Modifier.weight(1f),
+                                            shape = RoundedCornerShape(10.dp),
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                                        ) {
+                                            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(14.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Open Admin", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                        }
+                                    }
+                                    OutlinedButton(
+                                        onClick = { onSaveBackupToPhone(uploadStatus.backupFilePath) },
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                                    ) {
+                                        Icon(Icons.Default.SaveAlt, contentDescription = null, modifier = Modifier.size(14.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Save File", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                    }
+                                    OutlinedButton(
+                                        onClick = { onShareBackupFile(uploadStatus.backupFilePath) },
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                    ) {
+                                        Icon(Icons.Default.Share, contentDescription = "Share Backup JSON", modifier = Modifier.size(15.dp))
+                                    }
+                                }
                             }
                         }
                     }

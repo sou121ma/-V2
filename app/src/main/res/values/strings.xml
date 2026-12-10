@@ -22,11 +22,17 @@
     <string name="developer_name">Developer: Soumajit Maity</string>
     <string name="help_me_message">আপনারা চাইলে আমাকে ₹5 থেকে ₹10 দিয়ে support করতে পারেন। আপনাদের ছোট্ট contribution আমাকে এই app আরও ভালো করতে সাহায্য করবে। ❤️</string>
     <string name="btn_update_to_web">Update to Web</string>
-    <string name="status_connecting">Connecting to Database...</string>
+    <string name="website_url_config_title">Website URL Configuration</string>
+    <string name="visit_admin_panel">Visit Admin Panel</string>
+    <string name="btn_save_url">Save URL</string>
+    <string name="btn_open_admin_panel">Open Admin Panel</string>
     <string name="status_creating_backup">Creating JSON Backup...</string>
-    <string name="status_uploading">Uploading Backup...</string>
-    <string name="status_upload_success">Successfully Updated to Web.</string>
-    <string name="status_connection_failed">Database Connection Failed.</string>
-    <string name="status_upload_failed">Upload Failed – Please Try Again.</string>
-    <string name="btn_database_config">Database Config</string>
+    <string name="status_uploading">Uploading Backup to Website...</string>
+    <string name="status_upload_success">Backup successfully uploaded to website.</string>
+    <string name="status_manual_upload_required">Backup তৈরি হয়েছে। Admin Panel-এ গিয়ে upload করুন।</string>
+    <string name="status_manual_upload_detail">Backup file তৈরি হয়েছে। Website Admin Panel-এ গিয়ে JSON file upload করুন।</string>
+    <string name="status_url_missing">প্রথমে Website Admin URL configure করুন।</string>
+    <string name="status_upload_failed">Backup upload করা যায়নি। আবার চেষ্টা করুন অথবা manually upload করুন।</string>
+    <string name="status_invalid_url">সঠিক Website Admin URL দিন।</string>
+    <string name="status_no_internet">ইন্টারনেট সংযোগ নেই। Backup ফাইলটি ফোনে সেভ করা হয়েছে।</string>
 </resources>
