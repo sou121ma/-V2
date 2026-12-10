@@ -1,0 +1,36 @@
+# ============================================================================
+# মেসের হিসাব (Messer Hisab) — Apache HTTP Server Security Configuration
+# ============================================================================
+
+Options -Indexes
+
+# Ensure Authorization header reaches PHP under Apache CGI / FastCGI / PHP-FPM
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteCond %{HTTP:Authorization} ^(.*)
+    RewriteRule .* - [e=HTTP_AUTHORIZATION:%1]
+
+    # Uncomment the two lines below in production to force HTTPS for all traffic:
+    # RewriteCond %{HTTPS} !=on
+    # RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+</IfModule>
+
+# Deny direct web access to sensitive configuration, schema, docs, and hidden files
+<FilesMatch "(^config\.php$|^database\.sql$|^README\.md$|^\.htaccess$|^\.env|^\.git|\.(sql|log|bak|ini|sh)$)">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>
+
+# Security response headers
+<IfModule mod_headers.c>
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set X-Frame-Options "SAMEORIGIN"
+    Header always set Referrer-Policy "strict-origin-when-cross-origin"
+</IfModule>
+
+DirectoryIndex index.html

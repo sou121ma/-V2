@@ -1,0 +1,8 @@
+{
+  "name": "মেসের হিসাব V2",
+  "description": "Online-first mess \u0026 hostel meal, market expense, deposit, PDF report, and financial balance manager in Bengali and English.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
