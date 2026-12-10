@@ -36,9 +36,6 @@
     activeTab: "home",
     activeExpensesSubtab: "market",
     memberSearch: "",
-    expenseSearch: "",
-    expensePayerFilter: "",
-    expenseDateFilter: "",
     currencySymbol: "₹",
     isLoading: false,
     lastLoadedAt: null,
@@ -120,10 +117,6 @@
     subtabMealsCount: document.getElementById("subtabMealsCount"),
     subpanelMarket: document.getElementById("subpanel-market"),
     subpanelDailyMeals: document.getElementById("subpanel-daily-meals"),
-    expenseSearchInput: document.getElementById("expenseSearchInput"),
-    expenseMemberFilter: document.getElementById("expenseMemberFilter"),
-    expenseDateFilter: document.getElementById("expenseDateFilter"),
-    memberExpenseSummaryChips: document.getElementById("memberExpenseSummaryChips"),
     groupedExpensesList: document.getElementById("groupedExpensesList"),
     memberMealBreakdownStrip: document.getElementById("memberMealBreakdownStrip"),
     groupedMealsList: document.getElementById("groupedMealsList"),
@@ -258,10 +251,25 @@
     return `${pad2(d.getDate())} ${MONTHS_SHORT[d.getMonth()]} ${d.getFullYear()}, ${pad2(hours)}:${pad2(d.getMinutes())} ${ampm}`;
   }
 
+  function getTimeBasedBengaliGreeting(date = new Date()) {
+    const hour = date.getHours();
+    if (hour >= 5 && hour < 12) return "শুভ সকাল";
+    if (hour >= 12 && hour < 17) return "শুভ দুপুর";
+    if (hour >= 17 && hour < 20) return "শুভ সন্ধ্যা";
+    return "শুভ রাত্রি";
+  }
+
+  function updateHeaderGreeting(now = new Date()) {
+    const greeting = getTimeBasedBengaliGreeting(now);
+    const userName = state.backup?.userProfile?.name?.trim();
+    dom.headerWelcome.textContent = userName ? `${greeting}, ${userName}` : greeting;
+  }
+
   function updateHeaderClock() {
     const now = new Date();
     dom.currentMonthLabel.textContent = `${MONTHS_EN[now.getMonth()]} ${now.getFullYear()}`;
     dom.currentDateLabel.textContent = `${pad2(now.getDate())}-${pad2(now.getMonth() + 1)}-${now.getFullYear()}`;
+    updateHeaderGreeting(now);
   }
 
   function extractCustomFields(obj, knownKeys) {
@@ -972,8 +980,7 @@
     if (!state.backup) return;
     const ctx = getActiveContext();
 
-    const userName = ctx.backup.userProfile?.name?.trim();
-    dom.headerWelcome.textContent = userName ? `স্বাগতম, ${userName}` : "Messer Hisab";
+    updateHeaderGreeting();
 
     const exportedText = formatTimestampLocal(ctx.backup.exportedAt);
     dom.backupTimestampPill.textContent = `Backup: ${exportedText}`;
@@ -1012,8 +1019,6 @@
     dom.periodChips.querySelectorAll(".period-chip").forEach((btn) => {
       btn.addEventListener("click", () => {
         state.selectedPeriodId = Number(btn.dataset.periodId);
-        state.expenseDateFilter = "";
-        state.expensePayerFilter = "";
         renderAll();
       });
     });
@@ -1214,62 +1219,11 @@
     dom.subtabMarketCount.textContent = String(activeExpenses.length);
     dom.subtabMealsCount.textContent = String(activeSummary.totalMeals);
 
-    const payerIds = [...new Set(activeExpenses.map((e) => e.paidByMemberId))];
-    dom.expenseMemberFilter.innerHTML =
-      `<option value="">সব সদস্য (All Payers)</option>` +
-      payerIds
-        .map((id) => {
-          const name = computed.membersMap.get(id)?.name || `Member #${id}`;
-          const sel = String(id) === state.expensePayerFilter ? "selected" : "";
-          return `<option value="${id}" ${sel}>${escapeHtml(name)}</option>`;
-        })
-        .join("");
-
-    const uniqueDates = [...new Set(activeExpenses.map((e) => e.date))].sort((a, b) => b - a);
-    dom.expenseDateFilter.innerHTML =
-      `<option value="">সব তারিখ (All Dates)</option>` +
-      uniqueDates
-        .map((d) => {
-          const sel = String(d) === state.expenseDateFilter ? "selected" : "";
-          return `<option value="${d}" ${sel}>${escapeHtml(formatSlashDateUtc(d))}</option>`;
-        })
-        .join("");
-
-    dom.memberExpenseSummaryChips.innerHTML = activeSummary.rows
-      .filter((r) => r.marketPayments > 0)
-      .sort((a, b) => b.marketPayments - a.marketPayments)
-      .map(
-        (r) =>
-          `<span class="payer-chip">${escapeHtml(r.member.name)}: ${escapeHtml(formatCompactRupee(r.marketPayments))}</span>`
-      )
-      .join("");
-
-    const q = state.expenseSearch.trim().toLowerCase();
-    const filteredExpenses = activeExpenses.filter((exp) => {
-      if (state.expensePayerFilter && String(exp.paidByMemberId) !== state.expensePayerFilter) {
-        return false;
-      }
-      if (state.expenseDateFilter && String(exp.date) !== state.expenseDateFilter) {
-        return false;
-      }
-      if (!q) return true;
-      const payerName = (computed.membersMap.get(exp.paidByMemberId)?.name || "").toLowerCase();
-      return (
-        exp.description.toLowerCase().includes(q) ||
-        exp.notes.toLowerCase().includes(q) ||
-        payerName.includes(q)
-      );
-    });
-
-    if (filteredExpenses.length === 0) {
-      dom.groupedExpensesList.innerHTML = `<div class="empty-box">${
-        activeExpenses.length === 0
-          ? "এই Period-এ এখনও কোনো বাজারের এন্ট্রি নেই।"
-          : "খোঁজা অনুযায়ী কোনো বাজারের হিসাব পাওয়া যায়নি।"
-      }</div>`;
+    if (activeExpenses.length === 0) {
+      dom.groupedExpensesList.innerHTML = `<div class="empty-box">এই Period-এ এখনও কোনো বাজারের এন্ট্রি নেই।</div>`;
     } else {
       const byDate = new Map();
-      for (const exp of filteredExpenses) {
+      for (const exp of activeExpenses) {
         if (!byDate.has(exp.date)) byDate.set(exp.date, []);
         byDate.get(exp.date).push(exp);
       }
@@ -1658,21 +1612,6 @@
     dom.memberSearchInput.addEventListener("input", (e) => {
       state.memberSearch = e.target.value;
       if (state.backup) renderHomeView(getActiveContext());
-    });
-
-    dom.expenseSearchInput.addEventListener("input", (e) => {
-      state.expenseSearch = e.target.value;
-      if (state.backup) renderExpensesView(getActiveContext());
-    });
-
-    dom.expenseMemberFilter.addEventListener("change", (e) => {
-      state.expensePayerFilter = e.target.value;
-      if (state.backup) renderExpensesView(getActiveContext());
-    });
-
-    dom.expenseDateFilter.addEventListener("change", (e) => {
-      state.expenseDateFilter = e.target.value;
-      if (state.backup) renderExpensesView(getActiveContext());
     });
 
     dom.openDepositsFromHomeBtn.addEventListener("click", openDepositsSummaryModal);

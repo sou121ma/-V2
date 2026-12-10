@@ -105,47 +105,54 @@ select {
 .header-inner {
   max-width: 1180px;
   margin: 0 auto;
-  padding: 14px 16px;
+  padding: 9px 12px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
+  gap: 8px;
+  flex-wrap: nowrap;
 }
 
 .header-left {
   min-width: 0;
-  flex: 1 1 180px;
+  flex: 1 1 auto;
 }
 
 .header-title-row {
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+  gap: 6px;
+  flex-wrap: nowrap;
+  min-width: 0;
 }
 
 .app-title {
   margin: 0;
-  font-size: 1.35rem;
+  font-size: 1.08rem;
   font-weight: 700;
   letter-spacing: -0.01em;
-  line-height: 1.2;
+  line-height: 1.18;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .header-readonly-badge {
-  font-size: 0.7rem;
+  font-size: 0.62rem;
   font-weight: 600;
   color: var(--soft-blue);
   background: rgba(255, 255, 255, 0.14);
   border: 1px solid rgba(255, 255, 255, 0.22);
-  padding: 2px 8px;
+  padding: 1px 6px;
   border-radius: 999px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .app-welcome {
   margin: 2px 0 0;
-  font-size: 0.875rem;
+  font-size: 0.78rem;
+  line-height: 1.25;
   color: var(--soft-blue);
   white-space: nowrap;
   overflow: hidden;
@@ -155,22 +162,24 @@ select {
 .header-right {
   display: flex;
   align-items: center;
-  gap: 8px;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .date-pill {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 5px;
   background: rgba(255, 255, 255, 0.14);
   border: 1px solid rgba(255, 255, 255, 0.22);
-  border-radius: 14px;
-  padding: 6px 11px;
+  border-radius: 10px;
+  padding: 4px 8px;
 }
 
 .date-icon {
-  width: 18px;
-  height: 18px;
+  width: 14px;
+  height: 14px;
   color: var(--soft-blue);
   flex-shrink: 0;
 }
@@ -183,14 +192,16 @@ select {
 }
 
 .date-month {
-  font-size: 0.78rem;
+  font-size: 0.69rem;
   font-weight: 700;
   color: var(--white);
+  white-space: nowrap;
 }
 
 .date-full {
-  font-size: 0.7rem;
+  font-size: 0.64rem;
   color: var(--soft-blue);
+  white-space: nowrap;
 }
 
 .refresh-btn {
@@ -198,16 +209,17 @@ select {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-height: 40px;
-  min-width: 40px;
-  padding: 0 12px;
-  border-radius: 12px;
+  min-height: 36px;
+  min-width: 36px;
+  padding: 0 8px;
+  border-radius: 10px;
   border: 1px solid rgba(255, 255, 255, 0.28);
   background: rgba(255, 255, 255, 0.16);
   color: var(--white);
-  font-size: 0.82rem;
+  font-size: 0.8rem;
   font-weight: 600;
   cursor: pointer;
+  flex-shrink: 0;
   transition: background-color 0.15s ease;
 }
 
@@ -221,8 +233,8 @@ select {
 }
 
 .refresh-icon {
-  width: 16px;
-  height: 16px;
+  width: 15px;
+  height: 15px;
   flex-shrink: 0;
 }
 
@@ -232,6 +244,48 @@ select {
 
 .refresh-btn-label {
   display: none;
+}
+
+@media (max-width: 359px) {
+  .header-inner {
+    padding: 8px 10px;
+    gap: 6px;
+  }
+
+  .app-title {
+    font-size: 0.98rem;
+  }
+
+  .header-readonly-badge {
+    font-size: 0.58rem;
+    padding: 1px 5px;
+  }
+
+  .app-welcome {
+    font-size: 0.72rem;
+  }
+
+  .date-icon {
+    display: none;
+  }
+
+  .date-pill {
+    padding: 4px 7px;
+  }
+
+  .date-month {
+    font-size: 0.65rem;
+  }
+
+  .date-full {
+    font-size: 0.6rem;
+  }
+
+  .refresh-btn {
+    min-height: 34px;
+    min-width: 34px;
+    padding: 0 7px;
+  }
 }
 
 /* ==========================================================================
@@ -1639,6 +1693,60 @@ select {
    ========================================================================== */
 
 @media (min-width: 600px) {
+  .header-inner {
+    padding: 11px 18px;
+    gap: 12px;
+  }
+
+  .app-title {
+    font-size: 1.28rem;
+  }
+
+  .header-readonly-badge {
+    font-size: 0.68rem;
+    padding: 2px 8px;
+  }
+
+  .app-welcome {
+    font-size: 0.86rem;
+  }
+
+  .header-right {
+    gap: 8px;
+  }
+
+  .date-pill {
+    gap: 8px;
+    padding: 5px 11px;
+    border-radius: 12px;
+  }
+
+  .date-icon {
+    width: 17px;
+    height: 17px;
+  }
+
+  .date-month {
+    font-size: 0.78rem;
+  }
+
+  .date-full {
+    font-size: 0.7rem;
+  }
+
+  .refresh-btn {
+    min-height: 38px;
+    min-width: 38px;
+    padding: 0 12px;
+    border-radius: 12px;
+    font-size: 0.82rem;
+  }
+
+  .refresh-icon {
+    width: 16px;
+    height: 16px;
+  }
+
   .refresh-btn-label {
     display: inline;
   }
@@ -1804,7 +1912,7 @@ select {
   }
 
   .header-inner {
-    padding: 16px 24px;
+    padding: 12px 24px;
   }
 
   .main-content {

@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=20261210" />
+  <link rel="stylesheet" href="style.css?v=20261210-2" />
 </head>
 <body>
   <div class="app-shell">
@@ -265,29 +265,6 @@
 
             <!-- Sub-View A: Market Expenses -->
             <div class="subtab-panel" id="subpanel-market">
-              <div class="filters-row">
-                <div class="search-box-wrap flex-1">
-                  <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                    <circle cx="11" cy="11" r="8"></circle>
-                    <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-                  </svg>
-                  <input
-                    type="search"
-                    id="expenseSearchInput"
-                    class="search-input"
-                    placeholder="বাজার, নোট বা সদস্য খুঁজুন..."
-                    aria-label="Search market expenses"
-                  />
-                </div>
-                <select id="expenseMemberFilter" class="filter-select" aria-label="Filter by payer">
-                  <option value="">সব সদস্য (All Payers)</option>
-                </select>
-                <select id="expenseDateFilter" class="filter-select" aria-label="Filter by date">
-                  <option value="">সব তারিখ (All Dates)</option>
-                </select>
-              </div>
-
-              <div class="member-expense-totals" id="memberExpenseSummaryChips"></div>
               <div class="grouped-list" id="groupedExpensesList"></div>
             </div>
 
@@ -507,6 +484,6 @@
     </div>
   </div>
 
-  <script src="script.js?v=20261210" defer></script>
+  <script src="script.js?v=20261210-2" defer></script>
 </body>
 </html>
