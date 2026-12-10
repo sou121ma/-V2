@@ -12,45 +12,59 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * Holds server and database configuration for the PHP + MySQL web sync backend.
+ * Holds Aiven MySQL connection settings for direct TLS database sync.
  *
- * Security note:
- * - Stored encrypted at rest on the device via Android Keystore (AES-256-GCM).
- * - MySQL credentials are NEVER transmitted in APK HTTP requests and NEVER logged.
- * - Network calls communicate exclusively with the HTTPS PHP API using [apiToken].
+ * Only five fields are required from the user:
+ * 1. Database Name
+ * 2. Host Name
+ * 3. Port
+ * 4. Username
+ * 5. Password
+ *
+ * Optional [caCertPem] supports custom Aiven CA certificate verification (`ca.pem`).
+ * When omitted, [pinnedServerCertSha256] pins the server's TLS certificate fingerprint on first
+ * verified TLS connection so subsequent connections stay protected against unexpected cert changes.
  */
-data class ServerConfig(
-    val dbHost: String = "",
-    val dbPort: String = "3306",
-    val dbName: String = "",
-    val dbUsername: String = "",
-    val dbPassword: String = "",
-    val apiBaseUrl: String = "",
-    val apiToken: String = ""
+data class DatabaseConfig(
+    val databaseName: String = "",
+    val hostName: String = "",
+    val port: String = "3306",
+    val username: String = "",
+    val password: String = "",
+    val caCertPem: String = "",
+    val pinnedServerCertSha256: String = ""
 ) {
-    val isConfigured: Boolean
-        get() = apiBaseUrl.trim().startsWith("https://", ignoreCase = true) &&
-            apiToken.trim().isNotEmpty()
+    val parsedPort: Int?
+        get() = port.trim().toIntOrNull()?.takeIf { it in 1..65535 }
 
-    /** Safe non-sensitive summary suitable for UI display (never exposes password or token). */
+    val isConfigured: Boolean
+        get() = databaseName.trim().isNotEmpty() &&
+            hostName.trim().isNotEmpty() &&
+            parsedPort != null &&
+            username.trim().isNotEmpty() &&
+            password.isNotEmpty()
+
+    /** Safe non-sensitive summary for UI display (never exposes password or credentials). */
     fun displaySummary(): String {
-        val cleanUrl = apiBaseUrl.trim().removeSuffix("/")
-        val cleanDb = dbName.trim()
+        val cleanDb = databaseName.trim()
+        val cleanHost = hostName.trim()
+        val cleanPort = port.trim()
         return when {
-            cleanUrl.isNotEmpty() && cleanDb.isNotEmpty() -> "$cleanUrl • DB: $cleanDb"
-            cleanUrl.isNotEmpty() -> cleanUrl
+            cleanDb.isNotEmpty() && cleanHost.isNotEmpty() && cleanPort.isNotEmpty() ->
+                "$cleanDb @ $cleanHost:$cleanPort"
+            cleanHost.isNotEmpty() -> cleanHost
             else -> "Not Configured"
         }
     }
 }
 
-class ServerConfigStore(context: Context) {
+class DatabaseConfigStore(context: Context) {
 
     companion object {
-        private const val PREFS_NAME = "messer_hisab_server_config_secure"
-        private const val KEY_PAYLOAD = "encrypted_server_config_v1"
+        private const val PREFS_NAME = "messer_hisab_aiven_db_config_secure"
+        private const val KEY_PAYLOAD = "encrypted_db_config_v2"
         private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
-        private const val KEY_ALIAS = "messer_hisab_server_cfg_aes_key"
+        private const val KEY_ALIAS = "messer_hisab_aiven_db_aes_key"
         private const val AES_GCM_TRANSFORMATION = "AES/GCM/NoPadding"
         private const val GCM_IV_LENGTH = 12
         private const val GCM_TAG_BITS = 128
@@ -62,36 +76,55 @@ class ServerConfigStore(context: Context) {
 
     fun hasSavedConfig(): Boolean = loadConfig()?.isConfigured == true
 
-    fun loadConfig(): ServerConfig? {
+    fun loadConfig(): DatabaseConfig? {
         val raw = prefs.getString(KEY_PAYLOAD, null) ?: return null
         val jsonText = decryptPayload(raw) ?: return null
         return runCatching {
             val obj = JSONObject(jsonText)
-            ServerConfig(
-                dbHost = obj.optString("dbHost", ""),
-                dbPort = obj.optString("dbPort", "3306").ifBlank { "3306" },
-                dbName = obj.optString("dbName", ""),
-                dbUsername = obj.optString("dbUsername", ""),
-                dbPassword = obj.optString("dbPassword", ""),
-                apiBaseUrl = obj.optString("apiBaseUrl", ""),
-                apiToken = obj.optString("apiToken", "")
+            DatabaseConfig(
+                databaseName = obj.optString("databaseName", ""),
+                hostName = obj.optString("hostName", ""),
+                port = obj.optString("port", "3306").ifBlank { "3306" },
+                username = obj.optString("username", ""),
+                password = obj.optString("password", ""),
+                caCertPem = obj.optString("caCertPem", ""),
+                pinnedServerCertSha256 = obj.optString("pinnedServerCertSha256", "")
             )
         }.getOrNull()
     }
 
-    fun saveConfig(config: ServerConfig) {
+    fun saveConfig(config: DatabaseConfig) {
+        val existing = loadConfig()
+        val sameEndpoint = existing != null &&
+            existing.hostName.trim().equals(config.hostName.trim(), ignoreCase = true) &&
+            existing.port.trim() == config.port.trim()
+
+        val effectivePin = when {
+            config.pinnedServerCertSha256.isNotBlank() -> config.pinnedServerCertSha256.trim()
+            sameEndpoint -> existing?.pinnedServerCertSha256.orEmpty()
+            else -> ""
+        }
+
         val payload = JSONObject().apply {
-            put("dbHost", config.dbHost.trim())
-            put("dbPort", config.dbPort.trim().ifBlank { "3306" })
-            put("dbName", config.dbName.trim())
-            put("dbUsername", config.dbUsername.trim())
-            put("dbPassword", config.dbPassword)
-            put("apiBaseUrl", config.apiBaseUrl.trim().removeSuffix("/"))
-            put("apiToken", config.apiToken.trim())
+            put("databaseName", config.databaseName.trim())
+            put("hostName", config.hostName.trim())
+            put("port", config.port.trim())
+            put("username", config.username.trim())
+            put("password", config.password)
+            put("caCertPem", config.caCertPem.trim())
+            put("pinnedServerCertSha256", effectivePin)
         }.toString()
 
-        val encoded = encryptPayload(payload)
-        prefs.edit().putString(KEY_PAYLOAD, encoded).apply()
+        prefs.edit().putString(KEY_PAYLOAD, encryptPayload(payload)).apply()
+    }
+
+    fun updatePinnedFingerprint(hostName: String, port: String, sha256Hex: String) {
+        val existing = loadConfig() ?: return
+        if (existing.hostName.trim().equals(hostName.trim(), ignoreCase = true) &&
+            existing.port.trim() == port.trim()
+        ) {
+            saveConfig(existing.copy(pinnedServerCertSha256 = sha256Hex))
+        }
     }
 
     fun clearConfig() {

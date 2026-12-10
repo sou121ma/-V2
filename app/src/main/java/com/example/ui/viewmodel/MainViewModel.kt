@@ -18,15 +18,15 @@ import com.example.domain.FinancialCalculator
 import com.example.domain.PeriodFinancialSummary
 import com.example.service.BackupRestoreService
 import com.example.service.BackupValidationResult
+import com.example.service.DatabaseConfig
+import com.example.service.DatabaseConfigStore
+import com.example.service.DatabaseSyncException
+import com.example.service.DatabaseSyncRepository
 import com.example.service.ParsedBackup
 import com.example.service.PdfExportService
-import com.example.service.ServerConfig
-import com.example.service.ServerConfigStore
 import com.example.service.StorageManagerService
 import com.example.service.StorageStats
 import com.example.service.SyncFailureType
-import com.example.service.WebSyncException
-import com.example.service.WebSyncRepository
 import com.example.util.FileShareUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -85,8 +85,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val pdfService = PdfExportService(application)
     private val backupService = BackupRestoreService(db)
     private val storageService = StorageManagerService(application)
-    private val serverConfigStore = ServerConfigStore(application)
-    private val webSyncRepository by lazy { WebSyncRepository() }
+    private val databaseConfigStore = DatabaseConfigStore(application)
+    private val databaseSyncRepository by lazy {
+        DatabaseSyncRepository(application, databaseConfigStore)
+    }
 
     private val _toastEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val toastEvents: SharedFlow<String> = _toastEvents.asSharedFlow()
@@ -108,8 +110,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _webUploadStatus = MutableStateFlow<WebUploadStatus>(WebUploadStatus.Idle)
     val webUploadStatus: StateFlow<WebUploadStatus> = _webUploadStatus.asStateFlow()
 
-    private val _serverConfig = MutableStateFlow<ServerConfig?>(serverConfigStore.loadConfig())
-    val serverConfig: StateFlow<ServerConfig?> = _serverConfig.asStateFlow()
+    private val _databaseConfig = MutableStateFlow<DatabaseConfig?>(databaseConfigStore.loadConfig())
+    val databaseConfig: StateFlow<DatabaseConfig?> = _databaseConfig.asStateFlow()
 
     private val _connectionTestState = MutableStateFlow<ConnectionTestState>(ConnectionTestState.Idle)
     val connectionTestState: StateFlow<ConnectionTestState> = _connectionTestState.asStateFlow()
@@ -486,59 +488,64 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _connectionTestState.value = ConnectionTestState.Idle
     }
 
-    fun testServerConnection(config: ServerConfig) {
+    fun testDatabaseConnection(config: DatabaseConfig) {
         if (_connectionTestState.value is ConnectionTestState.Testing) return
         viewModelScope.launch {
             _connectionTestState.value = ConnectionTestState.Testing
-            val result = webSyncRepository.testConnection(config)
+            val result = databaseSyncRepository.testConnection(config)
             result.onSuccess { message ->
+                _databaseConfig.value = databaseConfigStore.loadConfig() ?: _databaseConfig.value
                 _connectionTestState.value = ConnectionTestState.Success(message)
             }.onFailure { err ->
                 _connectionTestState.value = ConnectionTestState.Failed(
-                    err.message?.takeIf { it.isNotBlank() } ?: "Unable to connect to server."
+                    err.message?.takeIf { it.isNotBlank() } ?: "Unable to connect to Aiven MySQL."
                 )
             }
         }
     }
 
-    fun saveServerConfig(config: ServerConfig, uploadAfterSave: Boolean = false) {
-        serverConfigStore.saveConfig(config)
-        _serverConfig.value = serverConfigStore.loadConfig() ?: config
+    fun saveDatabaseConfig(config: DatabaseConfig, uploadAfterSave: Boolean = false) {
+        databaseConfigStore.saveConfig(config)
+        _databaseConfig.value = databaseConfigStore.loadConfig() ?: config
         _connectionTestState.value = ConnectionTestState.Idle
-        _toastEvents.tryEmit("Server Configuration নিরাপদে সংরক্ষিত হয়েছে")
+        _toastEvents.tryEmit("Database Configuration নিরাপদে সংরক্ষিত হয়েছে")
         if (uploadAfterSave) {
             uploadBackupToWeb()
         }
     }
 
-    fun clearServerConfig() {
-        serverConfigStore.clearConfig()
-        _serverConfig.value = null
+    fun clearDatabaseConfig() {
+        databaseConfigStore.clearConfig()
+        _databaseConfig.value = null
         _webUploadStatus.value = WebUploadStatus.Idle
         _connectionTestState.value = ConnectionTestState.Idle
-        _toastEvents.tryEmit("Server Configuration মুছে ফেলা হয়েছে")
+        _toastEvents.tryEmit("Database Configuration মুছে ফেলা হয়েছে")
     }
 
     fun uploadBackupToWeb() {
         if (_webUploadStatus.value.isInProgress) return
-        val config = _serverConfig.value
+        val config = _databaseConfig.value
         if (config == null || !config.isConfigured) {
-            _webUploadStatus.value = WebUploadStatus.ConnectionFailed("Server configuration required.")
+            _webUploadStatus.value = WebUploadStatus.ConnectionFailed("Database configuration required.")
             return
         }
 
         viewModelScope.launch {
-            // Stage 1: Verify server connectivity
+            // Stage 1: Connect directly to Aiven MySQL over TLS
             _webUploadStatus.value = WebUploadStatus.Connecting
-            val connectionCheck = webSyncRepository.testConnection(config)
+            val connectionCheck = databaseSyncRepository.testConnection(config)
             if (connectionCheck.isFailure) {
                 val detail = connectionCheck.exceptionOrNull()?.message
                 _webUploadStatus.value = WebUploadStatus.ConnectionFailed(detail)
-                _toastEvents.tryEmit("Connection Failed.")
+                _toastEvents.tryEmit("Database Connection Failed.")
                 return@launch
             }
 
-            // Stage 2: Generate and validate the latest JSON backup
+            // Refresh config in case TLS server fingerprint was pinned during first handshake
+            val activeConfig = databaseConfigStore.loadConfig() ?: config
+            _databaseConfig.value = activeConfig
+
+            // Stage 2: Generate and validate the latest JSON backup (local Room data untouched)
             _webUploadStatus.value = WebUploadStatus.CreatingBackup
             val jsonContent = try {
                 withContext(Dispatchers.IO) {
@@ -550,25 +557,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
 
-            val validation = WebSyncRepository.validateJsonBeforeUpload(jsonContent)
+            val validation = DatabaseSyncRepository.validateJsonBeforeUpload(jsonContent)
             if (validation.isFailure) {
                 _webUploadStatus.value = WebUploadStatus.Failed(validation.exceptionOrNull()?.message)
                 _toastEvents.tryEmit("Upload Failed – Please Try Again.")
                 return@launch
             }
 
-            // Stage 3: Upload JSON via HTTPS PHP API
+            // Stage 3: UPSERT single backup record (MesserHisab_Backup.json) in Aiven MySQL
             _webUploadStatus.value = WebUploadStatus.Uploading
-            val uploadResult = webSyncRepository.uploadLatestBackupJson(config, jsonContent)
+            val uploadResult = databaseSyncRepository.uploadLatestBackupJson(activeConfig, jsonContent)
 
             uploadResult.onSuccess { timestamp ->
                 _webUploadStatus.value = WebUploadStatus.Success(timestamp)
                 _toastEvents.tryEmit("Successfully Updated to Web.")
             }.onFailure { err ->
-                val syncErr = err as? WebSyncException
+                val syncErr = err as? DatabaseSyncException
                 if (syncErr?.failureType == SyncFailureType.CONNECTION) {
                     _webUploadStatus.value = WebUploadStatus.ConnectionFailed(syncErr.message)
-                    _toastEvents.tryEmit("Connection Failed.")
+                    _toastEvents.tryEmit("Database Connection Failed.")
                 } else {
                     _webUploadStatus.value = WebUploadStatus.Failed(err.message)
                     _toastEvents.tryEmit("Upload Failed – Please Try Again.")

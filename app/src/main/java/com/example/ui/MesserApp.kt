@@ -48,13 +48,13 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.example.ui.screens.DatabaseConfigScreen
 import com.example.ui.screens.ExpensePeriodsScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.MealBillDetailScreen
 import com.example.ui.screens.MealBillPeriodsScreen
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.PeriodExpenseDetailScreen
-import com.example.ui.screens.ServerConfigScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.AppBackground
 import com.example.ui.theme.NavyPrimary
@@ -71,11 +71,11 @@ object Routes {
     const val MEALS = "meals"
     const val MEAL_BILL_DETAIL = "meal_bill_detail/{periodId}"
     const val SETTINGS = "settings"
-    const val SERVER_CONFIG = "server_config?uploadAfterSave={uploadAfterSave}"
+    const val DATABASE_CONFIG = "database_config?uploadAfterSave={uploadAfterSave}"
 
     fun expenseDetail(periodId: Long) = "expense_detail/$periodId"
     fun mealBillDetail(periodId: Long) = "meal_bill_detail/$periodId"
-    fun serverConfig(uploadAfterSave: Boolean = false) = "server_config?uploadAfterSave=$uploadAfterSave"
+    fun databaseConfig(uploadAfterSave: Boolean = false) = "database_config?uploadAfterSave=$uploadAfterSave"
 }
 
 private data class BottomNavDestination(
@@ -133,7 +133,7 @@ fun MesserHisabApp(viewModel: MainViewModel) {
             fun activeTabRoute(route: String): String = when {
                 route.startsWith("expense_detail") -> Routes.EXPENSES
                 route.startsWith("meal_bill_detail") -> Routes.MEALS
-                route.startsWith("server_config") -> Routes.SETTINGS
+                route.startsWith("database_config") -> Routes.SETTINGS
                 else -> route
             }
 
@@ -167,8 +167,8 @@ fun MesserHisabApp(viewModel: MainViewModel) {
                                 onOpenPeriodBill = { periodId ->
                                     navController.navigate(Routes.mealBillDetail(periodId))
                                 },
-                                onOpenServerConfig = { uploadAfterSave ->
-                                    navController.navigate(Routes.serverConfig(uploadAfterSave))
+                                onOpenDatabaseConfig = { uploadAfterSave ->
+                                    navController.navigate(Routes.databaseConfig(uploadAfterSave))
                                 }
                             )
                         }
@@ -225,13 +225,13 @@ fun MesserHisabApp(viewModel: MainViewModel) {
                             SettingsScreen(
                                 profile = state.profile,
                                 viewModel = viewModel,
-                                onOpenServerConfig = {
-                                    navController.navigate(Routes.serverConfig(uploadAfterSave = false))
+                                onOpenDatabaseConfig = {
+                                    navController.navigate(Routes.databaseConfig(uploadAfterSave = false))
                                 }
                             )
                         }
                         composable(
-                            route = Routes.SERVER_CONFIG,
+                            route = Routes.DATABASE_CONFIG,
                             arguments = listOf(
                                 navArgument("uploadAfterSave") {
                                     type = NavType.BoolType
@@ -240,7 +240,7 @@ fun MesserHisabApp(viewModel: MainViewModel) {
                             )
                         ) { backStackEntry ->
                             val uploadAfterSave = backStackEntry.arguments?.getBoolean("uploadAfterSave") ?: false
-                            ServerConfigScreen(
+                            DatabaseConfigScreen(
                                 viewModel = viewModel,
                                 uploadAfterSave = uploadAfterSave,
                                 onBack = { navController.popBackStack() }

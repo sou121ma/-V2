@@ -103,13 +103,13 @@ private const val DEV_UPI_ID = "dvideo121@okhdfcbank"
 fun SettingsScreen(
     profile: UserProfile?,
     viewModel: MainViewModel,
-    onOpenServerConfig: () -> Unit
+    onOpenDatabaseConfig: () -> Unit
 ) {
     val context = LocalContext.current
     val storageStats by viewModel.storageStats.collectAsStateWithLifecycle()
     val pendingRestore by viewModel.pendingRestoreBackup.collectAsStateWithLifecycle()
     val allPdfs by viewModel.allExportedPdfs.collectAsStateWithLifecycle()
-    val serverConfig by viewModel.serverConfig.collectAsStateWithLifecycle()
+    val databaseConfig by viewModel.databaseConfig.collectAsStateWithLifecycle()
 
     var showEditProfileDialog by remember { mutableStateOf(false) }
     var showBackupOptionsDialog by remember { mutableStateOf(false) }
@@ -234,7 +234,7 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        val isConfigured = serverConfig?.isConfigured == true
+                        val isConfigured = databaseConfig?.isConfigured == true
                         Column(modifier = Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(
@@ -245,16 +245,16 @@ fun SettingsScreen(
                                 )
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    text = "Web Server Sync (PHP + MySQL)",
+                                    text = "Aiven MySQL Database Sync",
                                     style = MaterialTheme.typography.labelLarge,
                                     color = NavyPrimary
                                 )
                             }
                             Text(
                                 text = if (isConfigured) {
-                                    serverConfig?.displaySummary().orEmpty()
+                                    databaseConfig?.displaySummary().orEmpty()
                                 } else {
-                                    "সার্ভার কনফিগার করা হয়নি"
+                                    "ডাটাবেস কনফিগার করা হয়নি"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary
@@ -262,15 +262,15 @@ fun SettingsScreen(
                         }
                         Spacer(Modifier.width(8.dp))
                         OutlinedButton(
-                            onClick = onOpenServerConfig,
-                            modifier = Modifier.testTag("settings_server_config_btn"),
+                            onClick = onOpenDatabaseConfig,
+                            modifier = Modifier.testTag("settings_database_config_btn"),
                             shape = RoundedCornerShape(10.dp),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                         ) {
                             Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
                             Spacer(Modifier.width(4.dp))
                             Text(
-                                text = if (isConfigured) "Change Config" else "Configure",
+                                text = if (isConfigured) "Update Config" else "Configure",
                                 style = MaterialTheme.typography.labelMedium
                             )
                         }

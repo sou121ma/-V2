@@ -73,7 +73,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -81,7 +80,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
-import com.example.service.WebSyncRepository
+import com.example.service.DatabaseSyncRepository
 import com.example.data.local.entity.MealPeriod
 import com.example.data.local.entity.TeamMember
 import com.example.data.repository.MemberHistoryCheck
@@ -124,10 +123,10 @@ fun HomeScreen(
     viewModel: MainViewModel,
     onOpenPeriodExpenses: (Long) -> Unit,
     onOpenPeriodBill: (Long) -> Unit,
-    onOpenServerConfig: (Boolean) -> Unit
+    onOpenDatabaseConfig: (Boolean) -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    val serverConfig by viewModel.serverConfig.collectAsStateWithLifecycle()
+    val databaseConfig by viewModel.databaseConfig.collectAsStateWithLifecycle()
     val webUploadStatus by viewModel.webUploadStatus.collectAsStateWithLifecycle()
 
     var showCreateTeamDialog by remember { mutableStateOf(false) }
@@ -210,15 +209,15 @@ fun HomeScreen(
             item {
                 UpdateToWebCard(
                     uploadStatus = webUploadStatus,
-                    isServerConfigured = serverConfig?.isConfigured == true,
+                    isDatabaseConfigured = databaseConfig?.isConfigured == true,
                     onUpdateClick = {
-                        if (serverConfig?.isConfigured == true) {
+                        if (databaseConfig?.isConfigured == true) {
                             viewModel.uploadBackupToWeb()
                         } else {
-                            onOpenServerConfig(true)
+                            onOpenDatabaseConfig(true)
                         }
                     },
-                    onOpenServerConfig = { onOpenServerConfig(false) },
+                    onOpenDatabaseConfig = { onOpenDatabaseConfig(false) },
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
                 )
             }
@@ -506,9 +505,9 @@ fun HomeScreen(
 @Composable
 private fun UpdateToWebCard(
     uploadStatus: WebUploadStatus,
-    isServerConfigured: Boolean,
+    isDatabaseConfigured: Boolean,
     onUpdateClick: () -> Unit,
-    onOpenServerConfig: () -> Unit,
+    onOpenDatabaseConfig: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val isInProgress = uploadStatus.isInProgress
@@ -578,31 +577,31 @@ private fun UpdateToWebCard(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = if (isServerConfigured) {
-                                "${WebSyncRepository.FIXED_BACKUP_FILE_NAME} • Server Ready"
+                            text = if (isDatabaseConfigured) {
+                                "${DatabaseSyncRepository.FIXED_BACKUP_FILE_NAME} • Aiven MySQL Ready"
                             } else {
-                                "Tap Update to Web to configure server"
+                                "Tap Update to Web to configure Aiven MySQL"
                             },
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (isServerConfigured) GetGreen else TextSecondary,
+                            color = if (isDatabaseConfigured) GetGreen else TextSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
                         TextButton(
-                            onClick = onOpenServerConfig,
+                            onClick = onOpenDatabaseConfig,
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                            modifier = Modifier.testTag("home_server_config_btn")
+                            modifier = Modifier.testTag("home_database_config_btn")
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Settings,
-                                contentDescription = stringResource(R.string.btn_server_config),
+                                contentDescription = stringResource(R.string.btn_database_config),
                                 tint = NavyPrimary,
                                 modifier = Modifier.size(14.dp)
                             )
                             Spacer(Modifier.width(4.dp))
                             Text(
-                                text = stringResource(R.string.btn_server_config),
+                                text = stringResource(R.string.btn_database_config),
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = NavyPrimary
                             )
@@ -665,7 +664,7 @@ private fun UpdateToWebCard(
                                     color = GetGreen
                                 )
                                 Text(
-                                    text = "${WebSyncRepository.FIXED_BACKUP_FILE_NAME} • ${DateUtils.formatTimestamp(uploadStatus.uploadedAt)}",
+                                    text = "${DatabaseSyncRepository.FIXED_BACKUP_FILE_NAME} • ${DateUtils.formatTimestamp(uploadStatus.uploadedAt)}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = TextSecondary,
                                     maxLines = 1,
@@ -673,7 +672,7 @@ private fun UpdateToWebCard(
                                 )
                             }
                             TextButton(
-                                onClick = onOpenServerConfig,
+                                onClick = onOpenDatabaseConfig,
                                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
                             ) {
                                 Text("Config", style = MaterialTheme.typography.labelSmall, color = NavyPrimary)
@@ -718,7 +717,7 @@ private fun UpdateToWebCard(
                                 }
                             }
                             TextButton(
-                                onClick = onOpenServerConfig,
+                                onClick = onOpenDatabaseConfig,
                                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
                             ) {
                                 Text("Config", style = MaterialTheme.typography.labelSmall, color = NavyPrimary)
@@ -763,7 +762,7 @@ private fun UpdateToWebCard(
                                 }
                             }
                             TextButton(
-                                onClick = onOpenServerConfig,
+                                onClick = onOpenDatabaseConfig,
                                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
                             ) {
                                 Text("Config", style = MaterialTheme.typography.labelSmall, color = NavyPrimary)
@@ -797,7 +796,7 @@ private fun HomeAppHeader(userName: String) {
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "মেসের হিসাব",
+                    text = stringResource(R.string.app_name),
                     style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                     color = PureWhite
                 )

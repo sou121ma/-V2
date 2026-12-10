@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">মেসের হিসাব</string>
+    <string name="app_name">মেসের হিসাব V2</string>
     <string name="app_subtitle">Messer Hisab</string>
     <string name="nav_home">Home</string>
     <string name="nav_expenses">খরচ / বাজার</string>
@@ -22,11 +22,11 @@
     <string name="developer_name">Developer: Soumajit Maity</string>
     <string name="help_me_message">আপনারা চাইলে আমাকে ₹5 থেকে ₹10 দিয়ে support করতে পারেন। আপনাদের ছোট্ট contribution আমাকে এই app আরও ভালো করতে সাহায্য করবে। ❤️</string>
     <string name="btn_update_to_web">Update to Web</string>
-    <string name="status_connecting">Connecting to Server...</string>
+    <string name="status_connecting">Connecting to Database...</string>
     <string name="status_creating_backup">Creating JSON Backup...</string>
-    <string name="status_uploading">Uploading Data...</string>
+    <string name="status_uploading">Uploading Backup...</string>
     <string name="status_upload_success">Successfully Updated to Web.</string>
-    <string name="status_connection_failed">Connection Failed.</string>
+    <string name="status_connection_failed">Database Connection Failed.</string>
     <string name="status_upload_failed">Upload Failed – Please Try Again.</string>
-    <string name="btn_server_config">Server Config</string>
+    <string name="btn_database_config">Database Config</string>
 </resources>

@@ -2,7 +2,7 @@
  * মেসের হিসাব (Messer Hisab) — Read-Only Responsive Web Dashboard
  * Pure Vanilla JavaScript — No frameworks, no Firebase, no mock data.
  *
- * Fetches the latest JSON backup stored in MySQL via `php/get-backup.php`
+ * Fetches the latest JSON backup stored in Aiven MySQL via `get-backup.php`
  * and reproduces the exact Android FinancialCalculator.kt logic.
  */
 
@@ -10,7 +10,7 @@
   "use strict";
 
   const BACKUP_FILE_NAME = "MesserHisab_Backup.json";
-  const BACKUP_API_ENDPOINT = "php/get-backup.php";
+  const BACKUP_API_ENDPOINT = "get-backup.php";
   const AUTO_REFRESH_INTERVAL_MS = 60_000;
 
   class BackupLoadError extends Error {
@@ -1224,7 +1224,7 @@
       </div>
       <div class="kv-row">
         <span class="kv-label">Data Source</span>
-        <span class="kv-val">MySQL Database (PHP API)</span>
+        <span class="kv-val">Aiven MySQL Database (Read-Only)</span>
       </div>
       <div class="kv-row">
         <span class="kv-label">Schema Version</span>
