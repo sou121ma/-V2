@@ -1,16 +1,15 @@
 /**
- * মেসের হিসাব (Messer Hisab) — Read-Only Responsive Web Dashboard
- * Pure Vanilla JavaScript — No frameworks, no Firebase, no mock data.
+ * মেসের হিসাব V2 (Messer Hisab) — Read-Only Responsive Web Dashboard
+ * Pure Vanilla JavaScript — No frameworks, no database, no mock data.
  *
- * Fetches the latest JSON backup stored in Aiven MySQL via `get-backup.php`
- * and reproduces the exact Android FinancialCalculator.kt logic.
+ * Fetches the latest manually uploaded JSON backup directly from
+ * `MesserHisab_Backup.json` and reproduces the exact Android FinancialCalculator.kt logic.
  */
 
 (function () {
   "use strict";
 
   const BACKUP_FILE_NAME = "MesserHisab_Backup.json";
-  const BACKUP_API_ENDPOINT = "get-backup.php";
   const AUTO_REFRESH_INTERVAL_MS = 60_000;
 
   class BackupLoadError extends Error {
@@ -270,10 +269,10 @@
   }
 
   // ============================================================================
-  // PHP + MySQL API Fetching & JSON Validation
+  // Direct JSON Backup Fetching & Validation (Cache-Busted)
   // ============================================================================
 
-  async function fetchLatestBackupFromPhp() {
+  async function fetchLatestBackupJson() {
     if (typeof navigator !== "undefined" && navigator.onLine === false) {
       throw new BackupLoadError(
         "NETWORK_ERROR",
@@ -282,7 +281,7 @@
       );
     }
 
-    const url = `${BACKUP_API_ENDPOINT}?_ts=${Date.now()}`;
+    const url = `${BACKUP_FILE_NAME}?_ts=${Date.now()}`;
     let response;
     try {
       response = await fetch(url, {
@@ -290,13 +289,32 @@
         cache: "no-store",
         headers: {
           Accept: "application/json",
+          "Cache-Control": "no-cache",
         },
       });
     } catch (err) {
       throw new BackupLoadError(
         "NETWORK_ERROR",
         "Network connection error.",
-        "সার্ভারের সাথে যোগাযোগ করা যাচ্ছে না। অনুগ্রহ করে ইন্টারনেট সংযোগ পরীক্ষা করুন।"
+        "ব্যাকআপ ফাইল লোড করা যাচ্ছে না। অনুগ্রহ করে ইন্টারনেট সংযোগ পরীক্ষা করুন।"
+      );
+    }
+
+    if (!response.ok) {
+      if (response.status === 404) {
+        throw new BackupLoadError(
+          "NO_BACKUP",
+          "No backup available.",
+          "এখনও কোনো ব্যাকআপ ফাইল আপলোড করা হয়নি। Admin Backup Manager (/admin) থেকে MesserHisab_Backup.json আপলোড করুন।"
+        );
+      }
+      if (response.status === 502 || response.status === 503 || response.status === 504) {
+        throw new BackupLoadError("SERVER_UNAVAILABLE", "Server unavailable.", `HTTP ${response.status}`);
+      }
+      throw new BackupLoadError(
+        "BACKUP_LOAD_FAILED",
+        "Backup file not found.",
+        `HTTP ${response.status}`
       );
     }
 
@@ -304,64 +322,33 @@
     try {
       rawText = await response.text();
     } catch (err) {
-      throw new BackupLoadError("PHP_API_ERROR", "PHP API error.", "সার্ভার থেকে ডেটা পড়া যায়নি।");
+      throw new BackupLoadError("BACKUP_LOAD_FAILED", "Could not read backup file.", "ব্যাকআপ ফাইল পড়া যায়নি।");
     }
 
     if (!rawText || !rawText.trim()) {
-      if (response.status >= 500) {
-        throw new BackupLoadError("SERVER_UNAVAILABLE", "Server unavailable.", `HTTP ${response.status}`);
-      }
-      throw new BackupLoadError("INVALID_JSON", "Invalid JSON.", "সার্ভার থেকে খালি রেসপন্স এসেছে।");
+      throw new BackupLoadError("INVALID_JSON", "Invalid JSON.", "ব্যাকআপ ফাইলটি খালি রয়েছে।");
     }
 
     let parsed;
     try {
       parsed = JSON.parse(rawText);
     } catch (err) {
-      if (response.status === 502 || response.status === 503 || response.status === 504) {
-        throw new BackupLoadError("SERVER_UNAVAILABLE", "Server unavailable.", `HTTP ${response.status}`);
-      }
-      if (!response.ok) {
-        throw new BackupLoadError("PHP_API_ERROR", "PHP API error.", `HTTP ${response.status}`);
-      }
-      throw new BackupLoadError("INVALID_JSON", "Invalid JSON.", "সার্ভার থেকে বৈধ JSON পাওয়া যায়নি।");
+      throw new BackupLoadError("INVALID_JSON", "Invalid JSON.", "MesserHisab_Backup.json ফাইলটি বৈধ JSON নয়।");
     }
 
-    if (!response.ok || (parsed && parsed.success === false)) {
-      const code = parsed?.code || "";
-      if (response.status === 404 || code === "NO_BACKUP") {
-        throw new BackupLoadError(
-          "NO_BACKUP",
-          "No backup available.",
-          "এখনও কোনো ব্যাকআপ আপলোড করা হয়নি। Android অ্যাপ থেকে \"Update to Web\" চাপুন।"
-        );
+    const lastModifiedHeader = response.headers.get("Last-Modified");
+    let fileUpdatedAt = null;
+    if (lastModifiedHeader) {
+      const parsedDate = Date.parse(lastModifiedHeader);
+      if (!Number.isNaN(parsedDate)) {
+        fileUpdatedAt = formatTimestampLocal(parsedDate);
       }
-      if (code === "DB_CONNECTION_FAILED") {
-        throw new BackupLoadError(
-          "DB_CONNECTION_FAILED",
-          "Database connection failed.",
-          "সার্ভারের MySQL ডাটাবেস সংযোগ ব্যর্থ হয়েছে।"
-        );
-      }
-      if (code === "INVALID_JSON") {
-        throw new BackupLoadError("INVALID_JSON", "Invalid JSON.", "ডাটাবেসে সংরক্ষিত JSON ফাইলটি সঠিক নয়।");
-      }
-      if (response.status === 502 || response.status === 503 || response.status === 504) {
-        throw new BackupLoadError("SERVER_UNAVAILABLE", "Server unavailable.", `HTTP ${response.status}`);
-      }
-      throw new BackupLoadError(
-        "PHP_API_ERROR",
-        "PHP API error.",
-        parsed?.message || `HTTP ${response.status}`
-      );
     }
 
-    // Unwrap { success: true, filename, updatedAt, data: { ... } } or direct backup payload
-    const backupPayload = parsed && typeof parsed === "object" && "data" in parsed ? parsed.data : parsed;
     return {
-      payload: backupPayload,
-      serverUpdatedAt: parsed?.updatedAt || null,
-      filename: parsed?.filename || BACKUP_FILE_NAME,
+      payload: parsed,
+      serverUpdatedAt: fileUpdatedAt,
+      filename: BACKUP_FILE_NAME,
     };
   }
 
@@ -656,7 +643,7 @@
     setLoadingUi(true, isAutoRefresh);
 
     try {
-      const responseObj = await fetchLatestBackupFromPhp();
+      const responseObj = await fetchLatestBackupJson();
       const validated = validateBackupData(responseObj.payload);
 
       state.backup = validated;
@@ -1224,7 +1211,7 @@
       </div>
       <div class="kv-row">
         <span class="kv-label">Data Source</span>
-        <span class="kv-val">Aiven MySQL Database (Read-Only)</span>
+        <span class="kv-val">Local JSON Backup (Read-Only)</span>
       </div>
       <div class="kv-row">
         <span class="kv-label">Schema Version</span>

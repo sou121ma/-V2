@@ -1,10 +1,13 @@
-# মেসের হিসাব V2 (Messer Hisab) — Apache Security & Access Rules
+# মেসের হিসাব V2 (Messer Hisab) — Apache Security & Cache Configuration
 
 # Disable directory listing
 Options -Indexes
 
-# Protect sensitive configuration, SQL schema, certificate, and documentation files from public access
-<FilesMatch "^(config\.php|database\.sql|README\.md|ca\.pem|\..*)$">
+# Ensure /mess2/ serves index.html and /mess2/admin/ serves index.php
+DirectoryIndex index.html index.php
+
+# Block direct public access to config.php, README.md, hidden credential files, and dotfiles
+<FilesMatch "^(config\.php|README\.md|\..*)$">
     <IfModule mod_authz_core.c>
         Require all denied
     </IfModule>
@@ -14,12 +17,18 @@ Options -Indexes
     </IfModule>
 </FilesMatch>
 
-# Security response headers
+# Prevent browser/proxy caching of MesserHisab_Backup.json so visitors always see the latest backup
+<Files "MesserHisab_Backup.json">
+    <IfModule mod_headers.c>
+        Header always set Cache-Control "no-store, no-cache, must-revalidate, max-age=0"
+        Header always set Pragma "no-cache"
+        Header always set Expires "0"
+    </IfModule>
+</Files>
+
+# Baseline security headers
 <IfModule mod_headers.c>
     Header always set X-Content-Type-Options "nosniff"
     Header always set X-Frame-Options "SAMEORIGIN"
     Header always set Referrer-Policy "strict-origin-when-cross-origin"
 </IfModule>
-
-# Default entry point
-DirectoryIndex index.html

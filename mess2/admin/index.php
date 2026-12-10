@@ -1,0 +1,1210 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * মেসের হিসাব V2 (Messer Hisab) — Admin Login & JSON Backup Manager
+ * Accessible at: /mess2/admin
+ *
+ * Features:
+ * - Password-protected PHP session login (supports both config.php password_hash and first-run browser setup)
+ * - CSRF protection on login, setup, upload, and logout
+ * - Modern responsive card-based Backup Manager matching the main website design language
+ * - Drag & Drop + Browse JSON upload with live progress bar, Bengali success message & 2s redirect
+ */
+
+require_once dirname(__DIR__) . '/config.php';
+
+startSecureSession();
+
+header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+header('Pragma: no-cache');
+header('X-Frame-Options: SAMEORIGIN');
+header('X-Content-Type-Options: nosniff');
+
+$activeCredentials = getActiveAdminCredentials();
+$needsFirstRunSetup = ($activeCredentials === null);
+$authError = '';
+$authSuccess = '';
+
+// Handle POST requests (First-Run Setup OR Login)
+if (strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? '')) === 'POST' && !isAdminAuthenticated()) {
+    $submittedCsrf = isset($_POST['csrf_token']) ? (string) $_POST['csrf_token'] : '';
+    $action = isset($_POST['action']) ? (string) $_POST['action'] : '';
+
+    if (!verifyCsrfToken($submittedCsrf)) {
+        $authError = 'Security token mismatch. Please refresh the page and try again.';
+    } elseif ($action === 'setup' && $needsFirstRunSetup) {
+        $newUsername = trim((string) ($_POST['username'] ?? 'admin'));
+        $newPassword = (string) ($_POST['password'] ?? '');
+        $confirmPassword = (string) ($_POST['confirm_password'] ?? '');
+
+        if ($newUsername === '' || strlen($newUsername) > 64) {
+            $authError = 'Please enter a valid admin username (1–64 characters).';
+        } elseif (strlen($newPassword) < 8) {
+            $authError = 'Password must be at least 8 characters long.';
+        } elseif ($newPassword !== $confirmPassword) {
+            $authError = 'Passwords do not match. Please re-enter carefully.';
+        } elseif (!saveFirstRunAdminCredentials($newUsername, $newPassword)) {
+            $authError = 'Could not save admin credentials. Ensure the mess2 folder is writable by PHP, or set $ADMIN_PASSWORD_HASH in config.php.';
+        } else {
+            session_regenerate_id(true);
+            $_SESSION['admin_logged_in'] = true;
+            $_SESSION['admin_username'] = $newUsername;
+            $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+            header('Location: ./', true, 303);
+            exit;
+        }
+    } elseif ($action === 'login' && !$needsFirstRunSetup && $activeCredentials !== null) {
+        $attempts = (int) ($_SESSION['login_attempts'] ?? 0);
+        $lockUntil = (int) ($_SESSION['login_lock_until'] ?? 0);
+        $now = time();
+
+        if ($lockUntil > $now) {
+            $waitSec = $lockUntil - $now;
+            $authError = "Too many failed attempts. Please wait {$waitSec} seconds and try again.";
+        } else {
+            $inputUser = trim((string) ($_POST['username'] ?? ''));
+            $inputPass = (string) ($_POST['password'] ?? '');
+
+            $validUser = hash_equals($activeCredentials['username'], $inputUser);
+            $validPass = password_verify($inputPass, $activeCredentials['password_hash']);
+
+            if ($validUser && $validPass) {
+                session_regenerate_id(true);
+                $_SESSION['admin_logged_in'] = true;
+                $_SESSION['admin_username'] = $activeCredentials['username'];
+                $_SESSION['login_attempts'] = 0;
+                $_SESSION['login_lock_until'] = 0;
+                $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+                header('Location: ./', true, 303);
+                exit;
+            } else {
+                $attempts++;
+                $_SESSION['login_attempts'] = $attempts;
+                if ($attempts >= 5) {
+                    $_SESSION['login_lock_until'] = $now + 60;
+                    $_SESSION['login_attempts'] = 0;
+                }
+                usleep(400000); // 400ms slowdown against brute-force guessing
+                $authError = 'Invalid username or password. Please try again.';
+            }
+        }
+    }
+}
+
+$isLoggedIn = isAdminAuthenticated();
+$csrfToken = getCsrfToken();
+$currentBackup = $isLoggedIn ? getCurrentBackupMetadata() : null;
+$dirWritable = is_dir(BACKUP_DATA_DIR) && is_writable(BACKUP_DATA_DIR);
+$uploadsEnabled = (bool) ini_get('file_uploads');
+
+function e(string $value): string
+{
+    return htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+}
+
+function formatBytesHuman(int $bytes): string
+{
+    if ($bytes < 1024) {
+        return $bytes . ' B';
+    }
+    if ($bytes < 1048576) {
+        return number_format($bytes / 1024, 1) . ' KB';
+    }
+    return number_format($bytes / 1048576, 2) . ' MB';
+}
+?>
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0D244F" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>Backup Manager — <?php echo e(APP_DISPLAY_NAME); ?></title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../style.css" />
+  <style>
+    /* Admin Backup Manager styling aligned with Messer Hisab Navy & Soft Blue theme */
+    .admin-page {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-app);
+    }
+
+    .admin-topbar {
+      background: linear-gradient(135deg, var(--navy-primary), var(--navy-grad-end));
+      color: var(--white);
+      padding: 18px 20px;
+      box-shadow: var(--shadow-md);
+    }
+
+    .admin-topbar-inner {
+      max-width: 820px;
+      margin: 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .admin-brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .admin-brand-badge {
+      width: 44px;
+      height: 44px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.16);
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 20px;
+      font-weight: 800;
+      color: var(--white);
+      flex-shrink: 0;
+    }
+
+    .admin-brand-app {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--soft-blue);
+      letter-spacing: 0.01em;
+    }
+
+    .admin-brand-heading {
+      margin: 0;
+      font-size: 22px;
+      font-weight: 800;
+      line-height: 1.2;
+      color: var(--white);
+    }
+
+    .admin-brand-sub {
+      margin: 2px 0 0;
+      font-size: 13px;
+      color: rgba(215, 233, 255, 0.9);
+    }
+
+    .admin-top-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .admin-top-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 9px 14px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 600;
+      text-decoration: none;
+      cursor: pointer;
+      transition: background 0.18s ease, transform 0.12s ease;
+      border: 1px solid rgba(255, 255, 255, 0.28);
+      background: rgba(255, 255, 255, 0.12);
+      color: var(--white);
+    }
+
+    .admin-top-btn:hover {
+      background: rgba(255, 255, 255, 0.22);
+    }
+
+    .admin-top-btn.danger {
+      background: rgba(220, 38, 38, 0.22);
+      border-color: rgba(254, 202, 202, 0.4);
+    }
+
+    .admin-top-btn.danger:hover {
+      background: rgba(220, 38, 38, 0.38);
+    }
+
+    .admin-container {
+      width: 100%;
+      max-width: 820px;
+      margin: 0 auto;
+      padding: 24px 16px 40px;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .admin-container.centered {
+      max-width: 460px;
+      justify-content: center;
+    }
+
+    .admin-card {
+      background: var(--white);
+      border: 1px solid rgba(203, 213, 225, 0.7);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-sm);
+      padding: 22px;
+    }
+
+    .admin-card-title {
+      margin: 0 0 4px;
+      font-size: 18px;
+      font-weight: 700;
+      color: var(--navy-primary);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .admin-card-desc {
+      margin: 0 0 18px;
+      font-size: 13.5px;
+      color: var(--text-secondary);
+    }
+
+    .form-group {
+      margin-bottom: 14px;
+    }
+
+    .form-label {
+      display: block;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--navy-primary);
+      margin-bottom: 6px;
+    }
+
+    .form-input-wrap {
+      position: relative;
+      display: flex;
+      align-items: center;
+    }
+
+    .form-input {
+      width: 100%;
+      padding: 11px 14px;
+      border-radius: 10px;
+      border: 1.5px solid var(--outline);
+      font-size: 14.5px;
+      color: var(--text-primary);
+      background: var(--white);
+      transition: border-color 0.16s ease, box-shadow 0.16s ease;
+    }
+
+    .form-input:focus {
+      outline: none;
+      border-color: var(--accent-blue);
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
+    }
+
+    .toggle-pw-btn {
+      position: absolute;
+      right: 10px;
+      background: transparent;
+      border: none;
+      color: var(--text-secondary);
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      padding: 6px 8px;
+      border-radius: 6px;
+    }
+
+    .toggle-pw-btn:hover {
+      background: var(--ice-blue);
+      color: var(--navy-primary);
+    }
+
+    .admin-primary-btn {
+      width: 100%;
+      min-height: 48px;
+      padding: 12px 18px;
+      border: none;
+      border-radius: 12px;
+      background: linear-gradient(135deg, var(--navy-primary), var(--navy-grad-end));
+      color: var(--white);
+      font-size: 15px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      transition: opacity 0.18s ease, transform 0.12s ease;
+    }
+
+    .admin-primary-btn:hover:not(:disabled) {
+      opacity: 0.94;
+    }
+
+    .admin-primary-btn:active:not(:disabled) {
+      transform: scale(0.99);
+    }
+
+    .admin-primary-btn:disabled {
+      opacity: 0.52;
+      cursor: not-allowed;
+    }
+
+    .admin-outline-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      min-height: 42px;
+      padding: 9px 16px;
+      border-radius: 10px;
+      border: 1.5px solid var(--navy-primary);
+      background: var(--white);
+      color: var(--navy-primary);
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: background 0.16s ease;
+    }
+
+    .admin-outline-btn:hover {
+      background: var(--ice-blue);
+    }
+
+    .alert-box {
+      border-radius: 12px;
+      padding: 13px 15px;
+      font-size: 13.5px;
+      font-weight: 600;
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+
+    .alert-box.error {
+      background: var(--pay-red-bg);
+      color: var(--pay-red);
+      border: 1px solid rgba(220, 38, 38, 0.25);
+    }
+
+    .alert-box.warning {
+      background: var(--amber-bg);
+      color: #92400E;
+      border: 1px solid rgba(217, 119, 6, 0.3);
+    }
+
+    .alert-box.info {
+      background: var(--ice-blue);
+      color: var(--navy-primary);
+      border: 1px solid rgba(37, 99, 235, 0.22);
+    }
+
+    .alert-box.success {
+      background: var(--get-green-bg);
+      color: var(--get-green);
+      border: 1px solid rgba(21, 128, 61, 0.28);
+    }
+
+    /* Drag & Drop Upload Zone */
+    .drop-zone {
+      border: 2px dashed #93B4E8;
+      border-radius: var(--radius-lg);
+      background: linear-gradient(180deg, #F8FBFF 0%, var(--ice-blue) 100%);
+      padding: 32px 20px;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 0.18s ease, background 0.18s ease, transform 0.14s ease;
+    }
+
+    .drop-zone:hover,
+    .drop-zone.drag-over {
+      border-color: var(--accent-blue);
+      background: #E4F0FF;
+      transform: translateY(-1px);
+    }
+
+    .drop-zone-icon {
+      width: 56px;
+      height: 56px;
+      margin: 0 auto 12px;
+      border-radius: 16px;
+      background: var(--white);
+      color: var(--navy-primary);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .drop-zone-title {
+      margin: 0 0 4px;
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--navy-primary);
+    }
+
+    .drop-zone-sub {
+      margin: 0 0 16px;
+      font-size: 13px;
+      color: var(--text-secondary);
+    }
+
+    .selected-file-pill {
+      margin-top: 16px;
+      padding: 12px 14px;
+      border-radius: 12px;
+      background: var(--ice-blue);
+      border: 1px solid rgba(37, 99, 235, 0.24);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .selected-file-meta {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .selected-file-name {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--navy-primary);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .selected-file-size {
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .clear-file-btn {
+      border: none;
+      background: transparent;
+      color: var(--pay-red);
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      padding: 6px 8px;
+      border-radius: 8px;
+      flex-shrink: 0;
+    }
+
+    .clear-file-btn:hover {
+      background: var(--pay-red-bg);
+    }
+
+    /* Progress Bar */
+    .progress-wrap {
+      margin-top: 16px;
+      padding: 14px;
+      border-radius: 12px;
+      background: var(--ice-blue);
+      border: 1px solid rgba(37, 99, 235, 0.2);
+    }
+
+    .progress-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--navy-primary);
+      margin-bottom: 8px;
+    }
+
+    .progress-track {
+      height: 10px;
+      border-radius: 999px;
+      background: #CBD5E1;
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--accent-blue), var(--navy-primary));
+      transition: width 0.2s ease;
+    }
+
+    /* Success Banner */
+    .upload-success-card {
+      margin-top: 18px;
+      padding: 20px;
+      border-radius: 14px;
+      background: var(--get-green-bg);
+      border: 1.5px solid rgba(21, 128, 61, 0.35);
+      text-align: center;
+    }
+
+    .upload-success-icon {
+      width: 48px;
+      height: 48px;
+      margin: 0 auto 10px;
+      border-radius: 50%;
+      background: var(--get-green);
+      color: var(--white);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .upload-success-title {
+      margin: 0 0 6px;
+      font-size: 19px;
+      font-weight: 800;
+      color: var(--get-green);
+    }
+
+    .upload-success-sub {
+      margin: 0 0 10px;
+      font-size: 14.5px;
+      font-weight: 600;
+      color: #166534;
+    }
+
+    .upload-redirect-note {
+      margin: 0;
+      font-size: 12.5px;
+      color: var(--text-secondary);
+    }
+
+    /* Current Backup Info Grid */
+    .backup-stats-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    @media (min-width: 640px) {
+      .backup-stats-grid {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+      }
+    }
+
+    .backup-stat-tile {
+      padding: 12px;
+      border-radius: 12px;
+      background: var(--bg-app);
+      border: 1px solid rgba(203, 213, 225, 0.65);
+    }
+
+    .backup-stat-label {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      margin-bottom: 3px;
+    }
+
+    .backup-stat-val {
+      font-size: 15px;
+      font-weight: 800;
+      color: var(--navy-primary);
+      word-break: break-word;
+    }
+
+    .admin-footer-note {
+      text-align: center;
+      font-size: 12px;
+      color: var(--text-secondary);
+      padding: 12px 16px 24px;
+    }
+
+    .back-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 14px;
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--navy-primary);
+      text-decoration: none;
+    }
+
+    .back-link:hover {
+      text-decoration: underline;
+    }
+  </style>
+</head>
+<body>
+  <div class="admin-page">
+    <header class="admin-topbar">
+      <div class="admin-topbar-inner">
+        <div class="admin-brand">
+          <div class="admin-brand-badge" aria-hidden="true">মে</div>
+          <div>
+            <div class="admin-brand-app"><?php echo e(APP_DISPLAY_NAME); ?></div>
+            <h1 class="admin-brand-heading">Backup Manager</h1>
+            <p class="admin-brand-sub">Manage your latest application backup.</p>
+          </div>
+        </div>
+
+        <div class="admin-top-actions">
+          <a class="admin-top-btn" href="../">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M3 10.5 12 3l9 7.5"></path>
+              <path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5"></path>
+            </svg>
+            View Website
+          </a>
+
+          <?php if ($isLoggedIn): ?>
+            <form method="post" action="logout.php" style="margin:0;">
+              <input type="hidden" name="csrf_token" value="<?php echo e($csrfToken); ?>" />
+              <button type="submit" class="admin-top-btn danger">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+                  <polyline points="16 17 21 12 16 7"></polyline>
+                  <line x1="21" y1="12" x2="9" y2="12"></line>
+                </svg>
+                Logout
+              </button>
+            </form>
+          <?php endif; ?>
+        </div>
+      </div>
+    </header>
+
+    <?php if (!$isLoggedIn): ?>
+      <main class="admin-container centered">
+        <section class="admin-card">
+          <?php if ($needsFirstRunSetup): ?>
+            <h2 class="admin-card-title">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+                <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+              </svg>
+              First-Time Admin Setup
+            </h2>
+            <p class="admin-card-desc">
+              Create your admin login password to protect Backup Manager. Your password is stored securely as a PHP hash on the server.
+            </p>
+
+            <?php if ($authError !== ''): ?>
+              <div class="alert-box error" role="alert"><?php echo e($authError); ?></div>
+            <?php endif; ?>
+
+            <?php if (!$dirWritable): ?>
+              <div class="alert-box warning" role="alert">
+                The <code>mess2/</code> directory is currently not writable. Enable write permissions (755) in your hosting panel, or set <code>$ADMIN_PASSWORD_HASH</code> directly in <code>config.php</code>.
+              </div>
+            <?php endif; ?>
+
+            <form method="post" action="./" autocomplete="off">
+              <input type="hidden" name="csrf_token" value="<?php echo e($csrfToken); ?>" />
+              <input type="hidden" name="action" value="setup" />
+
+              <div class="form-group">
+                <label class="form-label" for="setupUsername">Admin Username</label>
+                <input
+                  id="setupUsername"
+                  name="username"
+                  type="text"
+                  class="form-input"
+                  value="admin"
+                  required
+                  maxlength="64"
+                />
+              </div>
+
+              <div class="form-group">
+                <label class="form-label" for="setupPassword">New Admin Password (min 8 chars)</label>
+                <div class="form-input-wrap">
+                  <input
+                    id="setupPassword"
+                    name="password"
+                    type="password"
+                    class="form-input"
+                    required
+                    minlength="8"
+                    placeholder="Enter a strong password"
+                  />
+                  <button type="button" class="toggle-pw-btn" data-target="setupPassword">Show</button>
+                </div>
+              </div>
+
+              <div class="form-group">
+                <label class="form-label" for="setupConfirmPassword">Confirm Password</label>
+                <div class="form-input-wrap">
+                  <input
+                    id="setupConfirmPassword"
+                    name="confirm_password"
+                    type="password"
+                    class="form-input"
+                    required
+                    minlength="8"
+                    placeholder="Re-enter password"
+                  />
+                  <button type="button" class="toggle-pw-btn" data-target="setupConfirmPassword">Show</button>
+                </div>
+              </div>
+
+              <button type="submit" class="admin-primary-btn">
+                Set Admin Password &amp; Continue
+              </button>
+            </form>
+          <?php else: ?>
+            <h2 class="admin-card-title">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+                <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+              </svg>
+              Admin Login
+            </h2>
+            <p class="admin-card-desc">
+              Sign in to upload and update the latest <strong><?php echo e(BACKUP_FILE_NAME); ?></strong> backup file.
+            </p>
+
+            <?php if ($authError !== ''): ?>
+              <div class="alert-box error" role="alert"><?php echo e($authError); ?></div>
+            <?php endif; ?>
+
+            <form method="post" action="./">
+              <input type="hidden" name="csrf_token" value="<?php echo e($csrfToken); ?>" />
+              <input type="hidden" name="action" value="login" />
+
+              <div class="form-group">
+                <label class="form-label" for="loginUsername">Username</label>
+                <input
+                  id="loginUsername"
+                  name="username"
+                  type="text"
+                  class="form-input"
+                  value="admin"
+                  required
+                  autocomplete="username"
+                />
+              </div>
+
+              <div class="form-group">
+                <label class="form-label" for="loginPassword">Password</label>
+                <div class="form-input-wrap">
+                  <input
+                    id="loginPassword"
+                    name="password"
+                    type="password"
+                    class="form-input"
+                    required
+                    autocomplete="current-password"
+                    placeholder="Enter admin password"
+                  />
+                  <button type="button" class="toggle-pw-btn" data-target="loginPassword">Show</button>
+                </div>
+              </div>
+
+              <button type="submit" class="admin-primary-btn">
+                Sign In to Backup Manager
+              </button>
+            </form>
+          <?php endif; ?>
+
+          <div style="text-align:center;">
+            <a class="back-link" href="../">&larr; Back to <?php echo e(APP_DISPLAY_NAME); ?> Website</a>
+          </div>
+        </section>
+      </main>
+    <?php else: ?>
+      <main class="admin-container">
+        <?php if (!$uploadsEnabled || !$dirWritable): ?>
+          <div class="alert-box warning" role="alert">
+            <div>
+              <strong>Hosting Permission Notice:</strong>
+              <?php if (!$uploadsEnabled): ?>
+                PHP <code>file_uploads</code> appears disabled on this host.
+              <?php endif; ?>
+              <?php if (!$dirWritable): ?>
+                The website directory is not writable by PHP. Please set write permissions (<code>755</code>) on the <code>mess2/</code> folder in your hosting file manager.
+              <?php endif; ?>
+            </div>
+          </div>
+        <?php endif; ?>
+
+        <!-- Current Active Backup Card -->
+        <section class="admin-card">
+          <h2 class="admin-card-title">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+              <polyline points="14 2 14 8 20 8"></polyline>
+            </svg>
+            Current Website Backup
+          </h2>
+          <p class="admin-card-desc">
+            Fixed live file: <strong><?php echo e(BACKUP_FILE_NAME); ?></strong> &bull; Every new upload safely replaces this single file.
+          </p>
+
+          <?php if ($currentBackup !== null): ?>
+            <div class="backup-stats-grid">
+              <div class="backup-stat-tile">
+                <div class="backup-stat-label">Last Updated</div>
+                <div class="backup-stat-val"><?php echo e($currentBackup['updatedAt']); ?></div>
+              </div>
+              <div class="backup-stat-tile">
+                <div class="backup-stat-label">File Size</div>
+                <div class="backup-stat-val"><?php echo e(formatBytesHuman((int) $currentBackup['sizeBytes'])); ?></div>
+              </div>
+              <div class="backup-stat-tile">
+                <div class="backup-stat-label">Members / Periods</div>
+                <div class="backup-stat-val"><?php echo (int) $currentBackup['members']; ?> / <?php echo (int) $currentBackup['periods']; ?></div>
+              </div>
+              <div class="backup-stat-tile">
+                <div class="backup-stat-label">Expenses / Meals</div>
+                <div class="backup-stat-val"><?php echo (int) $currentBackup['expenses']; ?> / <?php echo (int) $currentBackup['meals']; ?></div>
+              </div>
+            </div>
+          <?php else: ?>
+            <div class="alert-box info" style="margin-bottom:0;">
+              No <code><?php echo e(BACKUP_FILE_NAME); ?></code> file found yet. Upload your first JSON backup exported from the Android app below.
+            </div>
+          <?php endif; ?>
+        </section>
+
+        <!-- JSON Backup Upload Card -->
+        <section class="admin-card">
+          <h2 class="admin-card-title">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="17 8 12 3 7 8"></polyline>
+              <line x1="12" y1="3" x2="12" y2="15"></line>
+            </svg>
+            Upload JSON Backup
+          </h2>
+          <p class="admin-card-desc">
+            Select or drag &amp; drop any backup JSON exported from <strong><?php echo e(APP_DISPLAY_NAME); ?></strong>. It will be validated and saved as <code><?php echo e(BACKUP_FILE_NAME); ?></code>.
+          </p>
+
+          <form id="backupUploadForm" method="post" action="upload.php" enctype="multipart/form-data">
+            <input type="hidden" id="csrfTokenInput" name="csrf_token" value="<?php echo e($csrfToken); ?>" />
+            <input
+              type="file"
+              id="backupFileInput"
+              name="backup_file"
+              accept=".json,application/json"
+              class="hidden"
+            />
+
+            <div class="drop-zone" id="dropZone" role="button" tabindex="0" aria-label="Drag and drop JSON backup file or click Browse File">
+              <div class="drop-zone-icon" aria-hidden="true">
+                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                  <polyline points="17 8 12 3 7 8"></polyline>
+                  <line x1="12" y1="3" x2="12" y2="15"></line>
+                </svg>
+              </div>
+              <p class="drop-zone-title">Drag &amp; drop your JSON backup file here</p>
+              <p class="drop-zone-sub">Any .json filename accepted (max 10 MB) &bull; Renamed automatically to <?php echo e(BACKUP_FILE_NAME); ?></p>
+              <button type="button" class="admin-outline-btn" id="browseFileBtn">
+                Browse File
+              </button>
+            </div>
+
+            <!-- Selected File Display -->
+            <div class="selected-file-pill hidden" id="selectedFileBox">
+              <div class="selected-file-meta">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#0D244F" stroke-width="2" aria-hidden="true">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                  <polyline points="14 2 14 8 20 8"></polyline>
+                </svg>
+                <div style="min-width:0;">
+                  <div class="selected-file-name" id="selectedFileName"></div>
+                  <div class="selected-file-size" id="selectedFileSize"></div>
+                </div>
+              </div>
+              <button type="button" class="clear-file-btn" id="clearFileBtn">Remove</button>
+            </div>
+
+            <!-- Upload Progress Indicator -->
+            <div class="progress-wrap hidden" id="uploadProgressBox" aria-live="polite">
+              <div class="progress-header">
+                <span id="uploadProgressLabel">Uploading &amp; validating JSON backup...</span>
+                <span id="uploadProgressPercent">0%</span>
+              </div>
+              <div class="progress-track">
+                <div class="progress-fill" id="uploadProgressBar"></div>
+              </div>
+            </div>
+
+            <!-- Error Message Box -->
+            <div class="alert-box error hidden" id="uploadErrorBox" role="alert" style="margin-top:16px;margin-bottom:0;">
+              <span id="uploadErrorText"></span>
+            </div>
+
+            <!-- Success Message Box -->
+            <div class="upload-success-card hidden" id="uploadSuccessBox" role="status" aria-live="polite">
+              <div class="upload-success-icon" aria-hidden="true">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6">
+                  <polyline points="20 6 9 17 4 12"></polyline>
+                </svg>
+              </div>
+              <h3 class="upload-success-title" id="uploadSuccessTitle">ব্যাকআপ সফলভাবে আপডেট হয়েছে!</h3>
+              <p class="upload-success-sub" id="uploadSuccessSub">আপনার Website-এর তথ্য এখন সর্বশেষ Backup অনুযায়ী আপডেট হয়েছে।</p>
+              <p class="upload-redirect-note" id="uploadRedirectNote">Redirecting to website in 2 seconds...</p>
+            </div>
+
+            <div style="margin-top:18px;">
+              <button type="submit" class="admin-primary-btn" id="uploadSubmitBtn" disabled>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                  <polyline points="17 8 12 3 7 8"></polyline>
+                  <line x1="12" y1="3" x2="12" y2="15"></line>
+                </svg>
+                Upload Backup
+              </button>
+            </div>
+          </form>
+        </section>
+      </main>
+    <?php endif; ?>
+
+    <footer class="admin-footer-note">
+      <?php echo e(APP_DISPLAY_NAME); ?> &bull; Protected Backup Manager (Read-Only Website Sync)
+    </footer>
+  </div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      // Password show/hide toggle buttons
+      document.querySelectorAll(".toggle-pw-btn").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          var targetId = btn.getAttribute("data-target");
+          var input = targetId ? document.getElementById(targetId) : null;
+          if (!input) return;
+          var showing = input.type === "text";
+          input.type = showing ? "password" : "text";
+          btn.textContent = showing ? "Show" : "Hide";
+        });
+      });
+
+      var form = document.getElementById("backupUploadForm");
+      if (!form) return;
+
+      var fileInput = document.getElementById("backupFileInput");
+      var dropZone = document.getElementById("dropZone");
+      var browseBtn = document.getElementById("browseFileBtn");
+      var selectedFileBox = document.getElementById("selectedFileBox");
+      var selectedFileName = document.getElementById("selectedFileName");
+      var selectedFileSize = document.getElementById("selectedFileSize");
+      var clearFileBtn = document.getElementById("clearFileBtn");
+      var uploadBtn = document.getElementById("uploadSubmitBtn");
+      var progressBox = document.getElementById("uploadProgressBox");
+      var progressLabel = document.getElementById("uploadProgressLabel");
+      var progressPercent = document.getElementById("uploadProgressPercent");
+      var progressBar = document.getElementById("uploadProgressBar");
+      var errorBox = document.getElementById("uploadErrorBox");
+      var errorText = document.getElementById("uploadErrorText");
+      var successBox = document.getElementById("uploadSuccessBox");
+      var successTitle = document.getElementById("uploadSuccessTitle");
+      var successSub = document.getElementById("uploadSuccessSub");
+      var redirectNote = document.getElementById("uploadRedirectNote");
+      var csrfInput = document.getElementById("csrfTokenInput");
+
+      var MAX_BYTES = <?php echo (int) MAX_BACKUP_UPLOAD_BYTES; ?>;
+      var selectedFile = null;
+      var isUploading = false;
+
+      function formatSize(bytes) {
+        if (bytes < 1024) return bytes + " B";
+        if (bytes < 1048576) return (bytes / 1024).toFixed(1) + " KB";
+        return (bytes / 1048576).toFixed(2) + " MB";
+      }
+
+      function showError(msg) {
+        errorText.textContent = msg;
+        errorBox.classList.remove("hidden");
+        successBox.classList.add("hidden");
+      }
+
+      function hideMessages() {
+        errorBox.classList.add("hidden");
+        successBox.classList.add("hidden");
+      }
+
+      function setSelectedFile(file) {
+        hideMessages();
+        if (!file) {
+          selectedFile = null;
+          fileInput.value = "";
+          selectedFileBox.classList.add("hidden");
+          uploadBtn.disabled = true;
+          return;
+        }
+
+        if (!file.name.toLowerCase().endsWith(".json")) {
+          setSelectedFile(null);
+          showError("Invalid file type. Please select a valid .json backup file.");
+          return;
+        }
+
+        if (file.size <= 0) {
+          setSelectedFile(null);
+          showError("The selected JSON file is empty.");
+          return;
+        }
+
+        if (file.size > MAX_BYTES) {
+          setSelectedFile(null);
+          showError("File exceeds the 10 MB maximum upload size.");
+          return;
+        }
+
+        selectedFile = file;
+        selectedFileName.textContent = file.name;
+        selectedFileSize.textContent = formatSize(file.size) + " • Will be saved as MesserHisab_Backup.json";
+        selectedFileBox.classList.remove("hidden");
+        uploadBtn.disabled = false;
+      }
+
+      browseBtn.addEventListener("click", function (e) {
+        e.stopPropagation();
+        if (!isUploading) fileInput.click();
+      });
+
+      dropZone.addEventListener("click", function () {
+        if (!isUploading) fileInput.click();
+      });
+
+      dropZone.addEventListener("keydown", function (e) {
+        if ((e.key === "Enter" || e.key === " ") && !isUploading) {
+          e.preventDefault();
+          fileInput.click();
+        }
+      });
+
+      fileInput.addEventListener("change", function () {
+        if (fileInput.files && fileInput.files.length > 0) {
+          setSelectedFile(fileInput.files[0]);
+        }
+      });
+
+      clearFileBtn.addEventListener("click", function () {
+        if (!isUploading) setSelectedFile(null);
+      });
+
+      ["dragenter", "dragover"].forEach(function (evtName) {
+        dropZone.addEventListener(evtName, function (e) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (!isUploading) dropZone.classList.add("drag-over");
+        });
+      });
+
+      ["dragleave", "drop"].forEach(function (evtName) {
+        dropZone.addEventListener(evtName, function (e) {
+          e.preventDefault();
+          e.stopPropagation();
+          dropZone.classList.remove("drag-over");
+        });
+      });
+
+      dropZone.addEventListener("drop", function (e) {
+        if (isUploading) return;
+        var files = e.dataTransfer ? e.dataTransfer.files : null;
+        if (files && files.length > 0) {
+          setSelectedFile(files[0]);
+        }
+      });
+
+      form.addEventListener("submit", function (e) {
+        e.preventDefault();
+        if (isUploading) return;
+        if (!selectedFile) {
+          showError("Please select a JSON backup file before uploading.");
+          return;
+        }
+
+        hideMessages();
+        isUploading = true;
+        uploadBtn.disabled = true;
+        clearFileBtn.disabled = true;
+        progressBox.classList.remove("hidden");
+        progressLabel.textContent = "Uploading JSON backup...";
+        progressPercent.textContent = "0%";
+        progressBar.style.width = "0%";
+
+        var formData = new FormData();
+        formData.append("csrf_token", csrfInput.value);
+        formData.append("backup_file", selectedFile, selectedFile.name);
+
+        var xhr = new XMLHttpRequest();
+        xhr.open("POST", "upload.php", true);
+        xhr.setRequestHeader("X-CSRF-Token", csrfInput.value);
+        xhr.timeout = 60000;
+
+        xhr.upload.onprogress = function (evt) {
+          if (evt.lengthComputable && evt.total > 0) {
+            var pct = Math.min(95, Math.round((evt.loaded / evt.total) * 100));
+            progressBar.style.width = pct + "%";
+            progressPercent.textContent = pct + "%";
+            if (pct >= 95) {
+              progressLabel.textContent = "Validating JSON & updating MesserHisab_Backup.json...";
+            }
+          }
+        };
+
+        xhr.onload = function () {
+          var parsed = null;
+          try {
+            parsed = JSON.parse(xhr.responseText);
+          } catch (_err) {
+            parsed = null;
+          }
+
+          if (xhr.status >= 200 && xhr.status < 300 && parsed && parsed.success === true) {
+            progressBar.style.width = "100%";
+            progressPercent.textContent = "100%";
+            progressLabel.textContent = "Completed";
+
+            successTitle.textContent = parsed.titleBn || "ব্যাকআপ সফলভাবে আপডেট হয়েছে!";
+            successSub.textContent = parsed.subtitleBn || "আপনার Website-এর তথ্য এখন সর্বশেষ Backup অনুযায়ী আপডেট হয়েছে।";
+            successBox.classList.remove("hidden");
+
+            var targetUrl = parsed.redirectUrl || "../";
+            redirectNote.textContent = "Redirecting to website in 2 seconds...";
+            setTimeout(function () {
+              window.location.href = targetUrl;
+            }, 2000);
+          } else {
+            isUploading = false;
+            uploadBtn.disabled = false;
+            clearFileBtn.disabled = false;
+            progressBox.classList.add("hidden");
+            var errMsg = (parsed && parsed.message)
+              ? parsed.message
+              : "Upload failed (HTTP " + xhr.status + "). Please try again.";
+            showError(errMsg);
+          }
+        };
+
+        xhr.onerror = function () {
+          isUploading = false;
+          uploadBtn.disabled = false;
+          clearFileBtn.disabled = false;
+          progressBox.classList.add("hidden");
+          showError("Network error while uploading backup. Please check your connection and try again.");
+        };
+
+        xhr.ontimeout = function () {
+          isUploading = false;
+          uploadBtn.disabled = false;
+          clearFileBtn.disabled = false;
+          progressBox.classList.add("hidden");
+          showError("Upload timed out. Please try again.");
+        };
+
+        xhr.send(formData);
+      });
+    })();
+  </script>
+</body>
+</html>
