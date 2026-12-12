@@ -34,6 +34,16 @@ DirectoryIndex index.html index.php
     </IfModule>
 </FilesMatch>
 
+# Preserve Authorization Bearer header for PHP on CGI/FastCGI shared hosting
+<IfModule mod_setenvif.c>
+    SetEnvIfNoCase Authorization "^(.*)$" HTTP_AUTHORIZATION=$1
+</IfModule>
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteCond %{HTTP:Authorization} ^(.*)
+    RewriteRule .* - [e=HTTP_AUTHORIZATION:%1]
+</IfModule>
+
 # Baseline security headers
 <IfModule mod_headers.c>
     Header always set X-Content-Type-Options "nosniff"

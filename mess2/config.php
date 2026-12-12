@@ -50,6 +50,7 @@ define('BACKUP_DATA_DIR', __DIR__);
 define('BACKUP_FILE_PATH', BACKUP_DATA_DIR . DIRECTORY_SEPARATOR . BACKUP_FILE_NAME);
 define('CACHE_VERSION_FILE', BACKUP_DATA_DIR . DIRECTORY_SEPARATOR . 'cache-version.json');
 define('ADMIN_CREDENTIALS_FILE', BACKUP_DATA_DIR . DIRECTORY_SEPARATOR . '.admin_credentials.php');
+define('API_TOKEN_FILE', BACKUP_DATA_DIR . DIRECTORY_SEPARATOR . '.api_token.php');
 define('MAX_BACKUP_UPLOAD_BYTES', 10 * 1024 * 1024); // 10 MB
 
 // ============================================================================
@@ -223,6 +224,205 @@ function isAdminAuthenticated(): bool
     return !empty($_SESSION['admin_logged_in']) &&
         $_SESSION['admin_logged_in'] === true &&
         !empty($_SESSION['admin_username']);
+}
+
+// ============================================================================
+// Android App Programmatic Upload API Token Helpers (Protected dotfile)
+// ============================================================================
+
+function generateSecureApiToken(): string
+{
+    return bin2hex(random_bytes(24)); // 48-character cryptographically secure hex token
+}
+
+function isValidApiTokenFormat(string $token): bool
+{
+    return preg_match('/^[A-Za-z0-9_-]{32,128}$/', $token) === 1;
+}
+
+/**
+ * Persists the API token configuration to the protected `.api_token.php` dotfile
+ * using atomic file replacement and strict permissions.
+ */
+function saveApiTokenConfig(bool $enabled, string $token): bool
+{
+    $cleanToken = trim($token);
+    if (!isValidApiTokenFormat($cleanToken)) {
+        return false;
+    }
+
+    $updatedAt = date('d M Y, h:i:s A');
+    $phpContent = "<?php\n"
+        . "declare(strict_types=1);\n"
+        . "if (isset(\$_SERVER['SCRIPT_FILENAME']) && realpath((string) \$_SERVER['SCRIPT_FILENAME']) === realpath(__FILE__)) {\n"
+        . "    http_response_code(403);\n"
+        . "    exit('Forbidden');\n"
+        . "}\n"
+        . "return [\n"
+        . "    'enabled'   => " . ($enabled ? 'true' : 'false') . ",\n"
+        . "    'token'     => " . var_export($cleanToken, true) . ",\n"
+        . "    'updatedAt' => " . var_export($updatedAt, true) . ",\n"
+        . "];\n";
+
+    $tmpPath = BACKUP_DATA_DIR . DIRECTORY_SEPARATOR . '.api_token_' . bin2hex(random_bytes(8)) . '.tmp';
+    $written = @file_put_contents($tmpPath, $phpContent, LOCK_EX);
+    if ($written === false) {
+        @unlink($tmpPath);
+        return false;
+    }
+
+    @chmod($tmpPath, 0600);
+    if (!@rename($tmpPath, API_TOKEN_FILE)) {
+        $fallback = @file_put_contents(API_TOKEN_FILE, $phpContent, LOCK_EX);
+        @unlink($tmpPath);
+        if ($fallback === false) {
+            return false;
+        }
+        @chmod(API_TOKEN_FILE, 0600);
+    }
+
+    if (function_exists('opcache_invalidate')) {
+        @opcache_invalidate(API_TOKEN_FILE, true);
+    }
+    clearstatcache(true, API_TOKEN_FILE);
+    return true;
+}
+
+/**
+ * Loads the server-side API token configuration.
+ * When $autoCreateIfMissing is true (authenticated Admin Panel only), initializes a fresh
+ * cryptographically random token (disabled by default until the admin enables & saves it).
+ */
+function getApiTokenConfig(bool $autoCreateIfMissing = false): array
+{
+    clearstatcache(true, API_TOKEN_FILE);
+    if (is_file(API_TOKEN_FILE) && is_readable(API_TOKEN_FILE)) {
+        if (function_exists('opcache_invalidate')) {
+            @opcache_invalidate(API_TOKEN_FILE, true);
+        }
+        $loaded = @include API_TOKEN_FILE;
+        if (
+            is_array($loaded) &&
+            isset($loaded['token']) &&
+            is_string($loaded['token']) &&
+            isValidApiTokenFormat($loaded['token'])
+        ) {
+            return [
+                'enabled'   => !empty($loaded['enabled']),
+                'token'     => $loaded['token'],
+                'updatedAt' => (string) ($loaded['updatedAt'] ?? '-'),
+                'persisted' => true,
+            ];
+        }
+    }
+
+    if ($autoCreateIfMissing) {
+        $freshToken = generateSecureApiToken();
+        $saved = saveApiTokenConfig(false, $freshToken);
+        return [
+            'enabled'   => false,
+            'token'     => $freshToken,
+            'updatedAt' => $saved ? date('d M Y, h:i:s A') : 'Not saved yet',
+            'persisted' => $saved,
+        ];
+    }
+
+    return [
+        'enabled'   => false,
+        'token'     => '',
+        'updatedAt' => '-',
+        'persisted' => false,
+    ];
+}
+
+/**
+ * Extracts an API upload token from `X-API-Token` or `Authorization: Bearer <token>` headers,
+ * supporting Apache CGI/FastCGI environments as well as standard PHP setups.
+ */
+function extractRequestApiToken(): ?string
+{
+    $candidates = [];
+
+    if (!empty($_SERVER['HTTP_X_API_TOKEN']) && is_string($_SERVER['HTTP_X_API_TOKEN'])) {
+        $candidates[] = trim($_SERVER['HTTP_X_API_TOKEN']);
+    }
+
+    $authHeaders = [];
+    if (!empty($_SERVER['HTTP_AUTHORIZATION']) && is_string($_SERVER['HTTP_AUTHORIZATION'])) {
+        $authHeaders[] = $_SERVER['HTTP_AUTHORIZATION'];
+    }
+    if (!empty($_SERVER['REDIRECT_HTTP_AUTHORIZATION']) && is_string($_SERVER['REDIRECT_HTTP_AUTHORIZATION'])) {
+        $authHeaders[] = $_SERVER['REDIRECT_HTTP_AUTHORIZATION'];
+    }
+
+    $rawHeaders = null;
+    if (function_exists('getallheaders')) {
+        $rawHeaders = @getallheaders();
+    } elseif (function_exists('apache_request_headers')) {
+        $rawHeaders = @apache_request_headers();
+    }
+
+    if (is_array($rawHeaders)) {
+        foreach ($rawHeaders as $name => $value) {
+            if (!is_string($name) || !is_string($value)) {
+                continue;
+            }
+            $lower = strtolower(trim($name));
+            if ($lower === 'x-api-token' && trim($value) !== '') {
+                $candidates[] = trim($value);
+            } elseif ($lower === 'authorization' && trim($value) !== '') {
+                $authHeaders[] = $value;
+            }
+        }
+    }
+
+    foreach ($authHeaders as $auth) {
+        if (preg_match('/^\s*Bearer\s+([^\s]+)\s*$/i', $auth, $m) === 1) {
+            $candidates[] = trim($m[1]);
+        }
+    }
+
+    foreach ($candidates as $tok) {
+        if ($tok !== '') {
+            return $tok;
+        }
+    }
+
+    return null;
+}
+
+/**
+ * Constant-time verification of a client-supplied API token against the enabled server token.
+ */
+function verifyApiToken(string $providedToken): bool
+{
+    $provided = trim($providedToken);
+    if ($provided === '' || !isValidApiTokenFormat($provided)) {
+        return false;
+    }
+
+    $cfg = getApiTokenConfig(false);
+    if (empty($cfg['enabled']) || empty($cfg['token']) || !is_string($cfg['token'])) {
+        return false;
+    }
+
+    return hash_equals($cfg['token'], $provided);
+}
+
+/**
+ * Builds the full public URL to `admin/upload.php` from the current request safely.
+ */
+function buildCurrentUploadEndpointUrl(): string
+{
+    $scheme = isHttpsRequest() ? 'https' : 'http';
+    $rawHost = (string) ($_SERVER['HTTP_HOST'] ?? 'localhost');
+    $safeHost = preg_replace('/[^A-Za-z0-9.\-:]/', '', $rawHost);
+    if ($safeHost === '' || $safeHost === null) {
+        $safeHost = 'localhost';
+    }
+    $scriptName = (string) ($_SERVER['SCRIPT_NAME'] ?? '/admin/index.php');
+    $dir = rtrim(str_replace('\\', '/', dirname($scriptName)), '/');
+    return $scheme . '://' . $safeHost . $dir . '/upload.php';
 }
 
 /**

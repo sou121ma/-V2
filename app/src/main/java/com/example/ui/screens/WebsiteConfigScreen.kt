@@ -19,8 +19,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
@@ -29,6 +31,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Save
@@ -88,7 +91,7 @@ import com.example.ui.theme.WarmAmberBg
 import com.example.ui.viewmodel.MainViewModel
 import com.example.util.FileShareUtils
 
-const val SAMPLE_ADMIN_PANEL_URL_PLACEHOLDER = "https://sou121ma.thsite.top/mess2/admin/"
+const val SAMPLE_UPLOAD_ENDPOINT_URL_PLACEHOLDER = "https://sou121ma.thsite.top/mess2/admin/upload.php"
 
 @Composable
 fun WebsiteConfigScreen(
@@ -104,12 +107,16 @@ fun WebsiteConfigScreen(
     var adminUrl by remember(existingConfig) {
         mutableStateOf(existingConfig?.adminPanelUrl.orEmpty())
     }
+    var apiToken by remember(existingConfig) {
+        mutableStateOf(existingConfig?.apiToken.orEmpty())
+    }
     var adminUsername by remember(existingConfig) {
         mutableStateOf(existingConfig?.adminUsername.orEmpty())
     }
     var adminPassword by remember(existingConfig) {
         mutableStateOf(existingConfig?.adminPassword.orEmpty())
     }
+    var tokenVisible by remember { mutableStateOf(false) }
     var passwordVisible by remember { mutableStateOf(false) }
     var showAutoLoginSection by remember(existingConfig) {
         mutableStateOf(existingConfig?.hasAutoUploadCredentials == true)
@@ -118,6 +125,9 @@ fun WebsiteConfigScreen(
     var showClearConfirm by remember { mutableStateOf(false) }
 
     val trimmedUrl = adminUrl.trim()
+    val urlValidationPreview = remember(trimmedUrl) {
+        if (trimmedUrl.isEmpty()) null else WebsiteUrlValidator.validate(trimmedUrl)
+    }
     val isHttpOnlyUrl = remember(trimmedUrl) {
         trimmedUrl.lowercase().startsWith("http://")
     }
@@ -153,7 +163,7 @@ fun WebsiteConfigScreen(
                     color = PureWhite
                 )
                 Text(
-                    text = "মেসের হিসাব V2 • Website Admin Panel সংযোগ",
+                    text = "মেসের হিসাব V2 • Upload URL, API Token ও Admin Login",
                     style = MaterialTheme.typography.bodySmall,
                     color = SoftBlueSurface
                 )
@@ -167,8 +177,17 @@ fun WebsiteConfigScreen(
         ) {
             // Current Status Card
             item {
-                val savedUrl = existingConfig?.adminPanelUrl.orEmpty()
                 val hasSaved = existingConfig?.isUrlConfigured == true
+                val hasToken = existingConfig?.hasApiToken == true
+                val hasLogin = existingConfig?.hasAutoUploadCredentials == true
+                val authSummary = when {
+                    hasToken && hasLogin -> "Direct Upload: API Token + Admin Login সক্রিয়"
+                    hasToken -> "Direct Upload: API Token / Bearer সক্রিয়"
+                    hasLogin -> "Direct Upload: Admin Username ও Password সক্রিয়"
+                    hasSaved -> "Manual Browser Upload (সরাসরি upload-এর জন্য API Token দিন)"
+                    else -> stringResource(R.string.status_url_missing)
+                }
+
                 Surface(
                     color = if (hasSaved) GetGreenBg else WarmAmberBg,
                     shape = RoundedCornerShape(14.dp),
@@ -195,22 +214,30 @@ fun WebsiteConfigScreen(
                         Spacer(Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = if (hasSaved) "বর্তমানে সংরক্ষিত Website Admin URL" else "Website URL কনফিগার করা হয়নি",
+                                text = if (hasSaved) "বর্তমান Website Upload Configuration" else "Website URL কনফিগার করা হয়নি",
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                 color = if (hasSaved) GetGreen else NavyPrimary
                             )
                             Spacer(Modifier.height(4.dp))
+                            if (hasSaved) {
+                                Text(
+                                    text = existingConfig?.resolvedUploadEndpointUrl.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = TextPrimary
+                                )
+                                Spacer(Modifier.height(2.dp))
+                            }
                             Text(
-                                text = if (hasSaved) savedUrl else stringResource(R.string.status_url_missing),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextPrimary
+                                text = authSummary,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
                             )
                         }
                     }
                 }
             }
 
-            // URL Input & Action Card
+            // URL & API Token Card
             item {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -240,12 +267,12 @@ fun WebsiteConfigScreen(
                             Spacer(Modifier.width(10.dp))
                             Column {
                                 Text(
-                                    text = "Website Admin Panel URL",
+                                    text = "Upload Endpoint URL & API Token",
                                     style = MaterialTheme.typography.titleMedium,
                                     color = NavyPrimary
                                 )
                                 Text(
-                                    text = "আপনার হোস্টিং অনুযায়ী যেকোনো বৈধ HTTP/HTTPS URL দিন",
+                                    text = "Website Admin Panel থেকে Copy করা URL ও API Token বসান",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = TextSecondary
                                 )
@@ -258,8 +285,8 @@ fun WebsiteConfigScreen(
                                 adminUrl = it
                                 urlError = null
                             },
-                            label = { Text("Website Admin URL") },
-                            placeholder = { Text(SAMPLE_ADMIN_PANEL_URL_PLACEHOLDER) },
+                            label = { Text("Upload Endpoint / Website Admin URL") },
+                            placeholder = { Text(SAMPLE_UPLOAD_ENDPOINT_URL_PLACEHOLDER) },
                             singleLine = true,
                             isError = urlError != null,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
@@ -276,6 +303,34 @@ fun WebsiteConfigScreen(
                                 color = PayRed,
                                 modifier = Modifier.testTag("website_url_error_text")
                             )
+                        }
+
+                        if (urlValidationPreview is WebsiteUrlValidationResult.Valid && urlError == null) {
+                            Surface(
+                                color = IceBlueSurface,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = "Upload Endpoint: ${WebsiteUrlValidator.resolveUploadEndpointUrl(urlValidationPreview.normalizedUrl)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = NavyPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "Admin Panel: ${WebsiteUrlValidator.resolveAdminBaseUrl(urlValidationPreview.normalizedUrl)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         }
 
                         if (isHttpOnlyUrl && urlError == null) {
@@ -304,12 +359,54 @@ fun WebsiteConfigScreen(
                             }
                         }
 
-                        // Primary: Save URL
+                        // API Token / Bearer Code Input
+                        OutlinedTextField(
+                            value = apiToken,
+                            onValueChange = { apiToken = it },
+                            label = { Text("Upload API Token / Bearer Code") },
+                            placeholder = { Text("Admin Panel থেকে Copy করা Token বসান") },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.Key,
+                                    contentDescription = null,
+                                    tint = AccentBlue,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            singleLine = true,
+                            visualTransformation = if (tokenVisible) {
+                                VisualTransformation.None
+                            } else {
+                                PasswordVisualTransformation()
+                            },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            trailingIcon = {
+                                IconButton(onClick = { tokenVisible = !tokenVisible }) {
+                                    Icon(
+                                        imageVector = if (tokenVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                        contentDescription = if (tokenVisible) "Hide token" else "Show token"
+                                    )
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("input_api_token")
+                        )
+
+                        Text(
+                            text = "Header: X-API-Token ও Authorization: Bearer হিসেবে পাঠানো হবে। ডিভাইসে encrypted অবস্থায় সংরক্ষিত থাকে।",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary
+                        )
+
+                        // Primary: Save Configuration
                         Button(
                             onClick = {
                                 val result = viewModel.saveWebsiteConfig(
                                     config = WebsiteConfig(
                                         adminPanelUrl = adminUrl,
+                                        apiToken = apiToken,
                                         adminUsername = adminUsername,
                                         adminPassword = adminPassword
                                     ),
@@ -338,15 +435,15 @@ fun WebsiteConfigScreen(
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 text = if (uploadAfterSave) {
-                                    "Save URL & Update to Web"
+                                    "Save & Update to Web"
                                 } else {
-                                    stringResource(R.string.btn_save_url)
+                                    "Save Configuration"
                                 },
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
                             )
                         }
 
-                        // Secondary: Open Admin Panel (Test/Open Website)
+                        // Secondary: Open Admin Panel
                         OutlinedButton(
                             onClick = {
                                 val targetUrl = adminUrl.trim().ifEmpty {
@@ -355,7 +452,10 @@ fun WebsiteConfigScreen(
                                 when (val check = WebsiteUrlValidator.validate(targetUrl)) {
                                     is WebsiteUrlValidationResult.Valid -> {
                                         urlError = null
-                                        FileShareUtils.openWebsiteUrl(context, check.normalizedUrl)
+                                        FileShareUtils.openWebsiteUrl(
+                                            context,
+                                            WebsiteUrlValidator.resolveAdminBaseUrl(check.normalizedUrl)
+                                        )
                                     }
                                     is WebsiteUrlValidationResult.Invalid -> {
                                         urlError = check.errorMessage
@@ -384,7 +484,7 @@ fun WebsiteConfigScreen(
                 }
             }
 
-            // Optional Collapsible Automatic Upload Credentials Card
+            // Optional Collapsible Admin Username & Password Card
             item {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -424,12 +524,12 @@ fun WebsiteConfigScreen(
                                 Spacer(Modifier.width(10.dp))
                                 Column {
                                     Text(
-                                        text = "Automatic Upload Login (Optional)",
+                                        text = "Admin Username & Password (Optional)",
                                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                                         color = NavyPrimary
                                     )
                                     Text(
-                                        text = "ঐচ্ছিক — না দিলেও Browser-এ Admin Panel খুলে যাবে",
+                                        text = "বিকল্প Session Login অথবা Fallback হিসেবে ব্যবহার করুন",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = TextSecondary
                                     )
@@ -453,7 +553,7 @@ fun WebsiteConfigScreen(
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text(
-                                        text = "সার্ভার সরাসরি upload সাপোর্ট করলে এখানকার Admin Username ও Password ব্যবহার করে অটোমেটিক upload হবে। Free hosting-এ browser verification প্রয়োজন হলে নিরাপদে Admin Panel খুলে যাবে। তথ্য ডিভাইসে encrypted অবস্থায় থাকে।",
+                                        text = "API Token না দিলে বা Token বন্ধ থাকলে এই Admin Username ও Password ব্যবহার করে PHP Session login-এর মাধ্যমে upload চেষ্টা করা হবে। তথ্য ডিভাইসে encrypted অবস্থায় সংরক্ষিত থাকে।",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = TextSecondary,
                                         modifier = Modifier.padding(10.dp)
@@ -502,7 +602,7 @@ fun WebsiteConfigScreen(
                 }
             }
 
-            // Remove Saved URL option when configured
+            // Remove Saved Configuration option when configured
             if (existingConfig?.isUrlConfigured == true) {
                 item {
                     OutlinedButton(
@@ -517,7 +617,7 @@ fun WebsiteConfigScreen(
                     ) {
                         Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Remove Saved Website URL")
+                        Text("Remove Saved Website Configuration")
                     }
                 }
             }
@@ -526,13 +626,14 @@ fun WebsiteConfigScreen(
 
     if (showClearConfirm) {
         ConfirmDestructiveDialog(
-            title = "Website URL মুছে ফেলবেন?",
-            message = "সংরক্ষিত Website Admin URL মুছে ফেলা হবে। আপনার লোকাল মেস হিসাব ও ব্যাকআপ ডেটা সম্পূর্ণ নিরাপদ থাকবে।",
-            confirmLabel = "Remove URL",
+            title = "Website Configuration মুছে ফেলবেন?",
+            message = "সংরক্ষিত Upload URL, API Token ও Admin Login মুছে ফেলা হবে। আপনার লোকাল মেস হিসাব ও ব্যাকআপ ডেটা সম্পূর্ণ নিরাপদ থাকবে।",
+            confirmLabel = "Remove Config",
             onDismiss = { showClearConfirm = false },
             onConfirm = {
                 viewModel.clearWebsiteConfig()
                 adminUrl = ""
+                apiToken = ""
                 adminUsername = ""
                 adminPassword = ""
             }
@@ -542,18 +643,27 @@ fun WebsiteConfigScreen(
 
 /**
  * Reusable popup dialog used when the user taps "Update to Web" or "Visit Admin Panel"
- * before a Website Admin Panel URL has been configured.
+ * before a Website URL / Upload Endpoint has been configured.
  */
 @Composable
 fun WebsiteUrlConfigDialog(
-    initialUrl: String = "",
-    title: String = "Website Admin URL Configure করুন",
-    subtitle: String = "আপনার Website Admin Panel URL দিন। একবার Save করলে ভবিষ্যতে আর জিজ্ঞাসা করা হবে না।",
-    confirmLabel: String = "Save URL",
+    initialConfig: WebsiteConfig? = null,
+    title: String = "Website Upload Configure করুন",
+    subtitle: String = "Upload Endpoint URL এবং API Token (অথবা Admin Login) দিন। পরে Settings থেকে যেকোনো সময় পরিবর্তন করতে পারবেন।",
+    confirmLabel: String = "Save & Continue",
+    includeUploadCredentials: Boolean = true,
     onDismiss: () -> Unit,
-    onSaveUrl: (String) -> Unit
+    onSaveConfig: (WebsiteConfig) -> Unit
 ) {
-    var urlInput by remember(initialUrl) { mutableStateOf(initialUrl) }
+    var urlInput by remember(initialConfig) { mutableStateOf(initialConfig?.adminPanelUrl.orEmpty()) }
+    var tokenInput by remember(initialConfig) { mutableStateOf(initialConfig?.apiToken.orEmpty()) }
+    var usernameInput by remember(initialConfig) { mutableStateOf(initialConfig?.adminUsername.orEmpty()) }
+    var passwordInput by remember(initialConfig) { mutableStateOf(initialConfig?.adminPassword.orEmpty()) }
+    var tokenVisible by remember { mutableStateOf(false) }
+    var passwordVisible by remember { mutableStateOf(false) }
+    var showLoginFields by remember(initialConfig) {
+        mutableStateOf(initialConfig?.hasAutoUploadCredentials == true)
+    }
     var errorText by remember { mutableStateOf<String?>(null) }
 
     val isHttpOnly = remember(urlInput) {
@@ -589,7 +699,10 @@ fun WebsiteUrlConfigDialog(
             }
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
@@ -601,8 +714,8 @@ fun WebsiteUrlConfigDialog(
                         urlInput = it
                         errorText = null
                     },
-                    label = { Text("Website Admin Panel URL") },
-                    placeholder = { Text(SAMPLE_ADMIN_PANEL_URL_PLACEHOLDER) },
+                    label = { Text("Upload Endpoint / Admin URL") },
+                    placeholder = { Text(SAMPLE_UPLOAD_ENDPOINT_URL_PLACEHOLDER) },
                     singleLine = true,
                     isError = errorText != null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
@@ -626,6 +739,96 @@ fun WebsiteUrlConfigDialog(
                         color = WarmAmber
                     )
                 }
+
+                if (includeUploadCredentials) {
+                    OutlinedTextField(
+                        value = tokenInput,
+                        onValueChange = { tokenInput = it },
+                        label = { Text("API Token / Bearer Code") },
+                        placeholder = { Text("Admin Panel থেকে Copy করা Token") },
+                        singleLine = true,
+                        visualTransformation = if (tokenVisible) {
+                            VisualTransformation.None
+                        } else {
+                            PasswordVisualTransformation()
+                        },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        trailingIcon = {
+                            IconButton(onClick = { tokenVisible = !tokenVisible }) {
+                                Icon(
+                                    imageVector = if (tokenVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    contentDescription = if (tokenVisible) "Hide token" else "Show token"
+                                )
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("dialog_api_token_input")
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { showLoginFields = !showLoginFields }
+                            .padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Admin Username & Password (Optional)",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = NavyPrimary
+                        )
+                        Icon(
+                            imageVector = if (showLoginFields) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = null,
+                            tint = NavyPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+
+                    AnimatedVisibility(visible = showLoginFields) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = usernameInput,
+                                onValueChange = { usernameInput = it },
+                                label = { Text("Admin Username") },
+                                placeholder = { Text("admin") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("dialog_admin_username_input")
+                            )
+                            OutlinedTextField(
+                                value = passwordInput,
+                                onValueChange = { passwordInput = it },
+                                label = { Text("Admin Password") },
+                                singleLine = true,
+                                visualTransformation = if (passwordVisible) {
+                                    VisualTransformation.None
+                                } else {
+                                    PasswordVisualTransformation()
+                                },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                trailingIcon = {
+                                    IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                                        Icon(
+                                            imageVector = if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                            contentDescription = if (passwordVisible) "Hide password" else "Show password"
+                                        )
+                                    }
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("dialog_admin_password_input")
+                            )
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
@@ -633,7 +836,14 @@ fun WebsiteUrlConfigDialog(
                 onClick = {
                     when (val result = WebsiteUrlValidator.validate(urlInput)) {
                         is WebsiteUrlValidationResult.Valid -> {
-                            onSaveUrl(result.normalizedUrl)
+                            onSaveConfig(
+                                WebsiteConfig(
+                                    adminPanelUrl = result.normalizedUrl,
+                                    apiToken = WebsiteUrlValidator.normalizeApiToken(tokenInput),
+                                    adminUsername = usernameInput.trim(),
+                                    adminPassword = passwordInput
+                                )
+                            )
                         }
                         is WebsiteUrlValidationResult.Invalid -> {
                             errorText = result.errorMessage

@@ -241,7 +241,19 @@ fun SettingsScreen(
             // B2. Website URL Configuration & Visit Admin Panel
             item {
                 val isUrlConfigured = websiteConfig?.isUrlConfigured == true
-                val configuredUrl = websiteConfig?.adminPanelUrl.orEmpty()
+                val resolvedAdminUrl = websiteConfig?.resolvedAdminPanelUrl.orEmpty()
+                val resolvedUploadUrl = websiteConfig?.resolvedUploadEndpointUrl.orEmpty()
+                val authStatusText = when {
+                    websiteConfig?.hasApiToken == true && websiteConfig?.hasAutoUploadCredentials == true ->
+                        "API Token + Admin Login সক্রিয়"
+                    websiteConfig?.hasApiToken == true ->
+                        "API Token / Bearer Direct Upload সক্রিয়"
+                    websiteConfig?.hasAutoUploadCredentials == true ->
+                        "Admin Username ও Password সক্রিয়"
+                    isUrlConfigured ->
+                        "URL সেট আছে (সরাসরি upload-এর জন্য API Token দিন)"
+                    else -> stringResource(R.string.status_url_missing)
+                }
 
                 SettingsSectionCard(
                     title = stringResource(R.string.website_url_config_title),
@@ -265,17 +277,22 @@ fun SettingsScreen(
                             Spacer(Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = if (isUrlConfigured) "Configured Website Admin URL" else "Website URL সেট করা নেই",
+                                    text = if (isUrlConfigured) "Configured Upload Endpoint" else "Website URL সেট করা নেই",
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                     color = if (isUrlConfigured) GetGreen else NavyPrimary
                                 )
+                                if (isUrlConfigured) {
+                                    Text(
+                                        text = resolvedUploadUrl,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextPrimary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                                 Text(
-                                    text = if (isUrlConfigured) {
-                                        configuredUrl
-                                    } else {
-                                        stringResource(R.string.status_url_missing)
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
+                                    text = authStatusText,
+                                    style = MaterialTheme.typography.labelSmall,
                                     color = TextSecondary,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
@@ -288,8 +305,8 @@ fun SettingsScreen(
 
                     Button(
                         onClick = {
-                            if (isUrlConfigured) {
-                                FileShareUtils.openWebsiteUrl(context, configuredUrl)
+                            if (isUrlConfigured && resolvedAdminUrl.isNotBlank()) {
+                                FileShareUtils.openWebsiteUrl(context, resolvedAdminUrl)
                             } else {
                                 showVisitAdminUrlDialog = true
                             }
@@ -327,7 +344,7 @@ fun SettingsScreen(
                         Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(17.dp))
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = if (isUrlConfigured) "Edit / Manage Website URL" else "Configure Website URL",
+                            text = if (isUrlConfigured) "Edit Upload URL, Token & Login" else "Configure Upload URL & Token",
                             style = MaterialTheme.typography.labelLarge
                         )
                     }
@@ -701,18 +718,22 @@ fun SettingsScreen(
 
     if (showVisitAdminUrlDialog) {
         WebsiteUrlConfigDialog(
-            initialUrl = websiteConfig?.adminPanelUrl.orEmpty(),
+            initialConfig = websiteConfig,
             title = "Website Admin URL Configure করুন",
-            subtitle = "Admin Panel খুলতে প্রথমে আপনার Website Admin Panel URL সংরক্ষণ করুন।",
+            subtitle = "Admin Panel খুলতে প্রথমে আপনার Website Admin URL অথবা Upload Endpoint URL সংরক্ষণ করুন।",
             confirmLabel = "Save & Open Admin Panel",
+            includeUploadCredentials = false,
             onDismiss = { showVisitAdminUrlDialog = false },
-            onSaveUrl = { normalizedUrl ->
+            onSaveConfig = { savedConfig ->
                 showVisitAdminUrlDialog = false
                 viewModel.saveWebsiteConfig(
-                    config = WebsiteConfig(adminPanelUrl = normalizedUrl),
+                    config = savedConfig,
                     uploadAfterSave = false
                 )
-                FileShareUtils.openWebsiteUrl(context, normalizedUrl)
+                FileShareUtils.openWebsiteUrl(
+                    context,
+                    savedConfig.resolvedAdminPanelUrl.ifBlank { savedConfig.adminPanelUrl }
+                )
             }
         )
     }

@@ -501,11 +501,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val normalized = (validation as WebsiteUrlValidationResult.Valid).normalizedUrl
         val toSave = config.copy(
             adminPanelUrl = normalized,
+            apiToken = WebsiteUrlValidator.normalizeApiToken(config.apiToken),
             adminUsername = config.adminUsername.trim()
         )
         websiteConfigStore.saveConfig(toSave)
         _websiteConfig.value = websiteConfigStore.loadConfig() ?: toSave
-        _toastEvents.tryEmit("Website Admin URL সফলভাবে সংরক্ষিত হয়েছে")
+        _toastEvents.tryEmit("Website Upload Configuration সফলভাবে সংরক্ষিত হয়েছে")
         if (uploadAfterSave) {
             startUpdateToWeb()
         }
@@ -554,6 +555,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _toastEvents.tryEmit("প্রথমে Website Admin URL configure করুন।")
             return
         }
+        val browserAdminUrl = config.resolvedAdminPanelUrl.ifBlank { config.adminPanelUrl }
 
         viewModelScope.launch {
             // Stage 1: Generate and validate the latest JSON backup (local Room data & previous backups preserved)
@@ -565,7 +567,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: Exception) {
                 _webUploadStatus.value = WebUploadStatus.Failed(
                     errorDetail = "JSON Backup তৈরি করা যায়নি: ${e.localizedMessage ?: "Error"}",
-                    adminPanelUrl = config.adminPanelUrl
+                    adminPanelUrl = browserAdminUrl
                 )
                 _toastEvents.tryEmit("Backup upload করা যায়নি। আবার চেষ্টা করুন অথবা manually upload করুন।")
                 return@launch
@@ -575,7 +577,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (validation.isFailure) {
                 _webUploadStatus.value = WebUploadStatus.Failed(
                     errorDetail = validation.exceptionOrNull()?.message ?: "অবৈধ JSON ফরম্যাট।",
-                    adminPanelUrl = config.adminPanelUrl
+                    adminPanelUrl = browserAdminUrl
                 )
                 _toastEvents.tryEmit("Backup upload করা যায়নি। আবার চেষ্টা করুন অথবা manually upload করুন।")
                 return@launch
@@ -586,7 +588,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (savedFileResult.isFailure) {
                 _webUploadStatus.value = WebUploadStatus.Failed(
                     errorDetail = savedFileResult.exceptionOrNull()?.message ?: "Backup ফাইল সেভ করা যায়নি।",
-                    adminPanelUrl = config.adminPanelUrl
+                    adminPanelUrl = browserAdminUrl
                 )
                 _toastEvents.tryEmit("Backup upload করা যায়নি। আবার চেষ্টা করুন অথবা manually upload করুন।")
                 return@launch
@@ -600,13 +602,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _webUploadStatus.value = WebUploadStatus.Failed(
                     errorDetail = offlineMsg,
                     backupFilePath = backupFile.absolutePath,
-                    adminPanelUrl = config.adminPanelUrl
+                    adminPanelUrl = browserAdminUrl
                 )
                 _toastEvents.tryEmit(offlineMsg)
                 return@launch
             }
 
-            // Stage 3: Attempt automatic upload when supported, or safely fall back to Admin Panel browser upload
+            // Stage 3: Attempt direct automatic upload (API Token / Bearer or Admin Session), or safe manual fallback
             _webUploadStatus.value = WebUploadStatus.Uploading
             when (val result = websiteSyncRepository.attemptAutomaticUpload(config, jsonContent)) {
                 is WebsiteUploadResult.Uploaded -> {
@@ -621,19 +623,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 is WebsiteUploadResult.ManualUploadRequired -> {
                     _webUploadStatus.value = WebUploadStatus.ManualUploadRequired(
                         backupFilePath = backupFile.absolutePath,
-                        adminPanelUrl = config.adminPanelUrl,
+                        adminPanelUrl = browserAdminUrl,
                         reason = result.reason,
                         generatedAt = System.currentTimeMillis()
                     )
                     _toastEvents.tryEmit("Backup তৈরি হয়েছে। Admin Panel-এ গিয়ে upload করুন।")
-                    _openBrowserEvents.tryEmit(config.adminPanelUrl)
+                    _openBrowserEvents.tryEmit(browserAdminUrl)
                 }
 
                 is WebsiteUploadResult.AuthFailed -> {
                     _webUploadStatus.value = WebUploadStatus.Failed(
                         errorDetail = result.reason,
                         backupFilePath = backupFile.absolutePath,
-                        adminPanelUrl = config.adminPanelUrl,
+                        adminPanelUrl = browserAdminUrl,
                         isAuthError = true
                     )
                     _toastEvents.tryEmit("Backup upload করা যায়নি। আবার চেষ্টা করুন অথবা manually upload করুন।")
@@ -643,7 +645,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _webUploadStatus.value = WebUploadStatus.Failed(
                         errorDetail = result.reason,
                         backupFilePath = backupFile.absolutePath,
-                        adminPanelUrl = config.adminPanelUrl
+                        adminPanelUrl = browserAdminUrl
                     )
                     _toastEvents.tryEmit("Backup upload করা যায়নি। আবার চেষ্টা করুন অথবা manually upload করুন।")
                 }

@@ -95,6 +95,8 @@ $isLoggedIn = isAdminAuthenticated();
 $csrfToken = getCsrfToken();
 $currentBackup = $isLoggedIn ? getCurrentBackupMetadata() : null;
 $cacheInfo = $isLoggedIn ? getCacheVersionInfo() : null;
+$apiTokenConfig = $isLoggedIn ? getApiTokenConfig(true) : null;
+$uploadEndpointUrl = $isLoggedIn ? buildCurrentUploadEndpointUrl() : '';
 $dirWritable = is_dir(BACKUP_DATA_DIR) && is_writable(BACKUP_DATA_DIR);
 $uploadsEnabled = (bool) ini_get('file_uploads');
 
@@ -713,6 +715,112 @@ function formatCacheReasonLabel(string $reason): string
       color: var(--text-secondary);
       line-height: 1.55;
     }
+
+    /* API Token Manager Card */
+    .token-toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 13px 15px;
+      border-radius: 12px;
+      background: var(--ice-blue);
+      border: 1px solid rgba(37, 99, 235, 0.22);
+      margin-bottom: 16px;
+      cursor: pointer;
+    }
+
+    .token-toggle-label {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--navy-primary);
+      cursor: pointer;
+    }
+
+    .token-toggle-checkbox {
+      width: 20px;
+      height: 20px;
+      accent-color: var(--navy-primary);
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .token-status-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      flex-shrink: 0;
+    }
+
+    .token-status-badge.active {
+      background: var(--get-green-bg);
+      color: var(--get-green);
+      border: 1px solid rgba(21, 128, 61, 0.28);
+    }
+
+    .token-status-badge.inactive {
+      background: #F1F5F9;
+      color: var(--text-secondary);
+      border: 1px solid #CBD5E1;
+    }
+
+    .copy-field-row {
+      display: flex;
+      align-items: stretch;
+      gap: 8px;
+    }
+
+    .copy-field-input {
+      flex: 1;
+      min-width: 0;
+      padding: 11px 13px;
+      border-radius: 10px;
+      border: 1.5px solid var(--outline);
+      background: #F8FAFC;
+      color: var(--navy-primary);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .copy-field-input:focus {
+      outline: none;
+      border-color: var(--accent-blue);
+      background: var(--white);
+    }
+
+    .copy-inline-btn {
+      padding: 0 16px;
+      min-height: 44px;
+      border-radius: 10px;
+      border: 1.5px solid var(--navy-primary);
+      background: var(--white);
+      color: var(--navy-primary);
+      font-family: inherit;
+      font-size: 13.5px;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+
+    .copy-inline-btn:hover {
+      background: var(--navy-primary);
+      color: var(--white);
+    }
+
+    .token-actions-row {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 10px;
+      margin-top: 16px;
+    }
   </style>
 </head>
 <body>
@@ -1091,6 +1199,82 @@ function formatCacheReasonLabel(string $reason): string
               </button>
             </div>
           </form>
+        </section>
+
+        <!-- Android App Direct Upload (API Token Manager) Card -->
+        <section class="admin-card" id="apiTokenCard">
+          <h2 class="admin-card-title">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"></path>
+            </svg>
+            Android App Direct Upload (API Token)
+          </h2>
+          <p class="admin-card-desc">
+            অ্যান্ড্রয়েড অ্যাপের &ldquo;Update to Web&rdquo; বাটন থেকে সরাসরি আপলোডের জন্য সিকিউর API Token পরিচালনা করুন।
+          </p>
+
+          <label class="token-toggle-row" for="enableApiTokenCheckbox">
+            <span class="token-toggle-label">
+              <input
+                type="checkbox"
+                id="enableApiTokenCheckbox"
+                class="token-toggle-checkbox"
+                <?php echo !empty($apiTokenConfig['enabled']) ? 'checked' : ''; ?>
+              />
+              <span>Android App Programmatic Upload চালু করুন (Enable Token)</span>
+            </span>
+            <span
+              class="token-status-badge <?php echo !empty($apiTokenConfig['enabled']) ? 'active' : 'inactive'; ?>"
+              id="tokenStatusBadge"
+            >
+              <?php echo !empty($apiTokenConfig['enabled']) ? 'Active' : 'Disabled'; ?>
+            </span>
+          </label>
+
+          <div class="form-group">
+            <label class="form-label" for="uploadEndpointInput">Upload Endpoint URL</label>
+            <div class="copy-field-row">
+              <input
+                type="text"
+                id="uploadEndpointInput"
+                class="copy-field-input"
+                value="<?php echo e($uploadEndpointUrl); ?>"
+                readonly
+              />
+              <button type="button" class="copy-inline-btn" id="copyEndpointBtn">Copy</button>
+            </div>
+          </div>
+
+          <div class="form-group" style="margin-bottom:0;">
+            <label class="form-label" for="apiTokenInput">Upload API Token (Header: X-API-Token or Authorization: Bearer)</label>
+            <div class="copy-field-row">
+              <input
+                type="text"
+                id="apiTokenInput"
+                class="copy-field-input"
+                value="<?php echo e((string) ($apiTokenConfig['token'] ?? '')); ?>"
+                readonly
+              />
+              <button type="button" class="copy-inline-btn" id="copyTokenBtn">Copy</button>
+            </div>
+          </div>
+
+          <div class="alert-box hidden" id="tokenActionBanner" role="status" aria-live="polite" style="margin-top:14px;margin-bottom:0;">
+            <span id="tokenActionText"></span>
+          </div>
+
+          <div class="token-actions-row">
+            <button type="button" class="admin-primary-btn" id="saveTokenBtn">
+              সেভ করুন
+            </button>
+            <button type="button" class="admin-outline-btn" id="regenerateTokenBtn" style="min-height:48px;border-radius:12px;">
+              নতুন Token তৈরি করুন
+            </button>
+          </div>
+
+          <p class="cache-safety-note">
+            অ্যান্ড্রয়েড অ্যাপের <strong>Settings &rarr; Website URL Configuration</strong>-এ এই Upload Endpoint URL ও API Token বসিয়ে Save করুন। নিরাপত্তার জন্য এই Token গোপন রাখুন।
+          </p>
         </section>
       </main>
     <?php endif; ?>
@@ -1490,6 +1674,150 @@ function formatCacheReasonLabel(string $reason): string
 
         xhr.send(formData);
       });
+
+      // Android App API Token Management
+      var enableApiTokenCheckbox = document.getElementById("enableApiTokenCheckbox");
+      var tokenStatusBadge = document.getElementById("tokenStatusBadge");
+      var uploadEndpointInput = document.getElementById("uploadEndpointInput");
+      var apiTokenInput = document.getElementById("apiTokenInput");
+      var copyEndpointBtn = document.getElementById("copyEndpointBtn");
+      var copyTokenBtn = document.getElementById("copyTokenBtn");
+      var saveTokenBtn = document.getElementById("saveTokenBtn");
+      var regenerateTokenBtn = document.getElementById("regenerateTokenBtn");
+      var tokenActionBanner = document.getElementById("tokenActionBanner");
+      var tokenActionText = document.getElementById("tokenActionText");
+      var isTokenBusy = false;
+
+      function showTokenBanner(type, msg) {
+        if (!tokenActionBanner || !tokenActionText) return;
+        tokenActionBanner.classList.remove("hidden", "error", "warning", "info", "success");
+        tokenActionBanner.classList.add(type === "error" ? "error" : (type === "success" ? "success" : "info"));
+        tokenActionText.textContent = msg;
+      }
+
+      function syncTokenStatusBadge(enabled) {
+        if (!tokenStatusBadge) return;
+        tokenStatusBadge.classList.remove("active", "inactive");
+        tokenStatusBadge.classList.add(enabled ? "active" : "inactive");
+        tokenStatusBadge.textContent = enabled ? "Active" : "Disabled";
+      }
+
+      function copyInputValue(inputEl, btnEl, label) {
+        if (!inputEl) return;
+        var val = inputEl.value || "";
+        if (!val) return;
+        var onCopied = function () {
+          var prev = btnEl ? btnEl.textContent : "Copy";
+          if (btnEl) btnEl.textContent = "Copied!";
+          showTokenBanner("success", label + " কপি করা হয়েছে!");
+          setTimeout(function () {
+            if (btnEl) btnEl.textContent = prev;
+          }, 1800);
+        };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(val).then(onCopied).catch(function () {
+            inputEl.select();
+            document.execCommand("copy");
+            onCopied();
+          });
+        } else {
+          inputEl.select();
+          document.execCommand("copy");
+          onCopied();
+        }
+      }
+
+      if (copyEndpointBtn && uploadEndpointInput) {
+        copyEndpointBtn.addEventListener("click", function () {
+          copyInputValue(uploadEndpointInput, copyEndpointBtn, "Upload Endpoint URL");
+        });
+      }
+
+      if (copyTokenBtn && apiTokenInput) {
+        copyTokenBtn.addEventListener("click", function () {
+          copyInputValue(apiTokenInput, copyTokenBtn, "API Token");
+        });
+      }
+
+      if (enableApiTokenCheckbox) {
+        enableApiTokenCheckbox.addEventListener("change", function () {
+          syncTokenStatusBadge(enableApiTokenCheckbox.checked);
+        });
+      }
+
+      function runTokenAction(actionName, busyMsg) {
+        if (isTokenBusy) return;
+        isTokenBusy = true;
+        if (saveTokenBtn) saveTokenBtn.disabled = true;
+        if (regenerateTokenBtn) regenerateTokenBtn.disabled = true;
+        showTokenBanner("info", busyMsg);
+
+        var body = new FormData();
+        body.append("csrf_token", csrfInput.value);
+        body.append("action", actionName);
+        body.append("enabled", enableApiTokenCheckbox && enableApiTokenCheckbox.checked ? "1" : "0");
+
+        fetch("token.php?v=" + Date.now() + "_" + Math.random().toString(36).slice(2, 8), {
+          method: "POST",
+          body: body,
+          cache: "no-store",
+          credentials: "same-origin",
+          headers: {
+            "X-CSRF-Token": csrfInput.value,
+            Accept: "application/json",
+            "Cache-Control": "no-cache"
+          }
+        })
+          .then(function (resp) {
+            return resp.text().then(function (txt) {
+              var parsed = null;
+              try {
+                parsed = JSON.parse(txt);
+              } catch (_e) {
+                parsed = null;
+              }
+              return { status: resp.status, ok: resp.ok, parsed: parsed };
+            });
+          })
+          .then(function (res) {
+            if (res.ok && res.parsed && res.parsed.success === true) {
+              var cfg = res.parsed.tokenConfig || {};
+              if (apiTokenInput && cfg.token) {
+                apiTokenInput.value = String(cfg.token);
+              }
+              if (enableApiTokenCheckbox && typeof cfg.enabled === "boolean") {
+                enableApiTokenCheckbox.checked = cfg.enabled;
+                syncTokenStatusBadge(cfg.enabled);
+              }
+              showTokenBanner("success", res.parsed.message || "API Token সংরক্ষিত হয়েছে।");
+            } else {
+              var errMsg = (res.parsed && res.parsed.message)
+                ? res.parsed.message
+                : "সার্ভার ত্রুটি (HTTP " + res.status + ")। অনুগ্রহ করে আবার চেষ্টা করুন।";
+              showTokenBanner("error", errMsg);
+            }
+          })
+          .catch(function () {
+            showTokenBanner("error", "নেটওয়ার্ক ত্রুটি হয়েছে। আবার চেষ্টা করুন।");
+          })
+          .finally(function () {
+            isTokenBusy = false;
+            if (saveTokenBtn) saveTokenBtn.disabled = false;
+            if (regenerateTokenBtn) regenerateTokenBtn.disabled = false;
+          });
+      }
+
+      if (saveTokenBtn) {
+        saveTokenBtn.addEventListener("click", function () {
+          runTokenAction("save_token", "API Token সেটিংস সংরক্ষণ করা হচ্ছে...");
+        });
+      }
+
+      if (regenerateTokenBtn) {
+        regenerateTokenBtn.addEventListener("click", function () {
+          runTokenAction("regenerate_token", "নতুন সিকিউর API Token তৈরি করা হচ্ছে...");
+        });
+      }
     })();
   </script>
 </body>

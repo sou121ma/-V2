@@ -62,9 +62,9 @@ class WebsiteSyncV22Test {
     }
 
     @Test
-    fun `app version is 2_2 and branding and backup filename match spec`() {
-        assertEquals("2.2", BuildConfig.VERSION_NAME)
-        assertEquals(5, BuildConfig.VERSION_CODE)
+    fun `app version is 2_3 and branding and backup filename match spec`() {
+        assertEquals("2.3", BuildConfig.VERSION_NAME)
+        assertEquals(6, BuildConfig.VERSION_CODE)
         assertEquals("মেসের হিসাব V2", context.getString(R.string.app_name))
         assertEquals("MesserHisab_Backup.json", WebsiteSyncRepository.FIXED_BACKUP_FILE_NAME)
     }
@@ -104,12 +104,15 @@ class WebsiteSyncV22Test {
     }
 
     @Test
-    fun `website config store persists edits and clears url cleanly`() {
+    fun `website config store persists api token credentials edits and clears cleanly`() {
         assertFalse(configStore.hasSavedUrl())
         assertNull(configStore.loadConfig())
 
+        val rawToken = "Bearer a1b2c3d4e5f60718293a4b5c6d7e8f901122334455667788"
+        val expectedToken = "a1b2c3d4e5f60718293a4b5c6d7e8f901122334455667788"
         val initial = WebsiteConfig(
-            adminPanelUrl = "https://sou121ma.thsite.top/mess2/admin/",
+            adminPanelUrl = "https://sou121ma.thsite.top/mess2/admin/upload.php",
+            apiToken = rawToken,
             adminUsername = "admin",
             adminPassword = "secret-password"
         )
@@ -117,16 +120,21 @@ class WebsiteSyncV22Test {
 
         val loaded = configStore.loadConfig()
         assertNotNull(loaded)
-        assertEquals("https://sou121ma.thsite.top/mess2/admin/", loaded!!.adminPanelUrl)
+        assertEquals("https://sou121ma.thsite.top/mess2/admin/upload.php", loaded!!.adminPanelUrl)
+        assertEquals("https://sou121ma.thsite.top/mess2/admin/", loaded.resolvedAdminPanelUrl)
+        assertEquals("https://sou121ma.thsite.top/mess2/admin/upload.php", loaded.resolvedUploadEndpointUrl)
+        assertEquals(expectedToken, loaded.normalizedApiToken)
         assertEquals("admin", loaded.adminUsername)
         assertEquals("secret-password", loaded.adminPassword)
         assertTrue(loaded.isUrlConfigured)
+        assertTrue(loaded.hasApiToken)
         assertTrue(loaded.hasAutoUploadCredentials)
 
-        // Update / replace URL without credentials
+        // Update / replace URL without credentials or token
         configStore.saveConfig(WebsiteConfig(adminPanelUrl = "https://custom.example.org/panel/"))
         val updated = configStore.loadConfig()!!
         assertEquals("https://custom.example.org/panel/", updated.adminPanelUrl)
+        assertFalse(updated.hasApiToken)
         assertFalse(updated.hasAutoUploadCredentials)
 
         // Clear URL
@@ -289,7 +297,7 @@ class WebsiteSyncV22Test {
 
             // 1. Valid credentials -> Uploaded
             val successRes = syncRepository.attemptAutomaticUpload(
-                config = WebsiteConfig(adminUrl, "admin", "correctpass"),
+                config = WebsiteConfig(adminPanelUrl = adminUrl, adminUsername = "admin", adminPassword = "correctpass"),
                 jsonContent = validJson
             )
             assertTrue("Expected Uploaded, got $successRes", successRes is WebsiteUploadResult.Uploaded)
@@ -299,7 +307,7 @@ class WebsiteSyncV22Test {
 
             // 2. Wrong password -> AuthFailed (never fakes success)
             val authFailRes = syncRepository.attemptAutomaticUpload(
-                config = WebsiteConfig(adminUrl, "admin", "wrongpass"),
+                config = WebsiteConfig(adminPanelUrl = adminUrl, adminUsername = "admin", adminPassword = "wrongpass"),
                 jsonContent = validJson
             )
             assertTrue("Expected AuthFailed, got $authFailRes", authFailRes is WebsiteUploadResult.AuthFailed)
@@ -307,10 +315,73 @@ class WebsiteSyncV22Test {
             // 3. Server rejects JSON with 400 -> UploadFailed
             rejectUploadWith400 = true
             val serverRejectRes = syncRepository.attemptAutomaticUpload(
-                config = WebsiteConfig(adminUrl, "admin", "correctpass"),
+                config = WebsiteConfig(adminUrl, adminUsername = "admin", adminPassword = "correctpass"),
                 jsonContent = validJson
             )
             assertTrue("Expected UploadFailed, got $serverRejectRes", serverRejectRes is WebsiteUploadResult.UploadFailed)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun `direct api token and bearer upload sends both headers and handles disabled token honestly`() = runTest {
+        repo.saveUserProfile("Soumajit Maity", "7585081578")
+        val validJson = backupService.exportBackupJson()
+        val expectedToken = "f53f64bcbdd7b26b8873574be1a7ba2a7e4adb631beeddc2"
+
+        var capturedApiTokenHeader = ""
+        var capturedAuthHeader = ""
+        var capturedUploadBody = ""
+
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/mess2/admin/upload.php") { exchange ->
+            capturedApiTokenHeader = exchange.requestHeaders.getFirst("X-API-Token").orEmpty()
+            capturedAuthHeader = exchange.requestHeaders.getFirst("Authorization").orEmpty()
+            capturedUploadBody = exchange.requestBody.bufferedReader().readText()
+
+            if (capturedApiTokenHeader == expectedToken && capturedAuthHeader == "Bearer $expectedToken") {
+                val okJson = """{"success":true,"authMode":"api_token","titleBn":"ব্যাকআপ সফলভাবে আপডেট হয়েছে!"}"""
+                val bytes = okJson.toByteArray()
+                exchange.responseHeaders.add("Content-Type", "application/json")
+                exchange.sendResponseHeaders(200, bytes.size.toLong())
+                exchange.responseBody.use { it.write(bytes) }
+            } else {
+                val errJson = """{"success":false,"code":"INVALID_API_TOKEN","message":"Invalid or disabled API token."}"""
+                val bytes = errJson.toByteArray()
+                exchange.responseHeaders.add("Content-Type", "application/json")
+                exchange.sendResponseHeaders(401, bytes.size.toLong())
+                exchange.responseBody.use { it.write(bytes) }
+            }
+        }
+        server.start()
+        try {
+            val port = server.address.port
+            val endpointUrl = "http://127.0.0.1:$port/mess2/admin/upload.php"
+
+            // 1. Valid token (even with leading "Bearer " pasted) -> Uploaded directly in 1 request
+            val okRes = syncRepository.attemptAutomaticUpload(
+                config = WebsiteConfig(
+                    adminPanelUrl = endpointUrl,
+                    apiToken = "Bearer $expectedToken"
+                ),
+                jsonContent = validJson
+            )
+            assertTrue("Expected Uploaded, got $okRes", okRes is WebsiteUploadResult.Uploaded)
+            assertEquals(expectedToken, capturedApiTokenHeader)
+            assertEquals("Bearer $expectedToken", capturedAuthHeader)
+            assertTrue(capturedUploadBody.contains("""filename="MesserHisab_Backup.json""""))
+            assertTrue(capturedUploadBody.contains("Soumajit Maity"))
+
+            // 2. Wrong/disabled token -> AuthFailed (never fakes success)
+            val failRes = syncRepository.attemptAutomaticUpload(
+                config = WebsiteConfig(
+                    adminPanelUrl = endpointUrl,
+                    apiToken = "000000000000000000000000000000000000000000000000"
+                ),
+                jsonContent = validJson
+            )
+            assertTrue("Expected AuthFailed, got $failRes", failRes is WebsiteUploadResult.AuthFailed)
         } finally {
             server.stop(0)
         }

@@ -240,7 +240,7 @@ fun HomeScreen(
             item {
                 UpdateToWebCard(
                     uploadStatus = webUploadStatus,
-                    configuredUrl = websiteConfig?.takeIf { it.isUrlConfigured }?.adminPanelUrl,
+                    websiteConfig = websiteConfig,
                     onUpdateClick = {
                         if (websiteConfig?.isUrlConfigured == true) {
                             viewModel.startUpdateToWeb()
@@ -543,15 +543,16 @@ fun HomeScreen(
 
     if (showWebsiteUrlPromptDialog) {
         WebsiteUrlConfigDialog(
-            initialUrl = websiteConfig?.adminPanelUrl.orEmpty(),
-            title = "Website Admin URL Configure করুন",
-            subtitle = "প্রথমবার Update to Web করার জন্য আপনার Website Admin Panel URL দিন। Save করার পর ভবিষ্যতে আর জিজ্ঞাসা করা হবে না।",
+            initialConfig = websiteConfig,
+            title = "Website Upload Configure করুন",
+            subtitle = "সরাসরি MesserHisab_Backup.json আপলোড করতে Upload Endpoint URL ও API Token (অথবা Admin Login) দিন। পরে Settings থেকে যেকোনো সময় বদলাতে পারবেন।",
             confirmLabel = "Save & Update",
+            includeUploadCredentials = true,
             onDismiss = { showWebsiteUrlPromptDialog = false },
-            onSaveUrl = { normalizedUrl ->
+            onSaveConfig = { savedConfig ->
                 showWebsiteUrlPromptDialog = false
                 viewModel.saveWebsiteConfig(
-                    config = WebsiteConfig(adminPanelUrl = normalizedUrl),
+                    config = savedConfig,
                     uploadAfterSave = true
                 )
             }
@@ -562,7 +563,7 @@ fun HomeScreen(
 @Composable
 private fun UpdateToWebCard(
     uploadStatus: WebUploadStatus,
-    configuredUrl: String?,
+    websiteConfig: WebsiteConfig?,
     onUpdateClick: () -> Unit,
     onOpenWebsiteConfig: () -> Unit,
     onOpenAdminPanel: (String) -> Unit,
@@ -571,7 +572,8 @@ private fun UpdateToWebCard(
     modifier: Modifier = Modifier
 ) {
     val isInProgress = uploadStatus.isInProgress
-    val isUrlConfigured = !configuredUrl.isNullOrBlank()
+    val isUrlConfigured = websiteConfig?.isUrlConfigured == true
+    val resolvedAdminUrl = websiteConfig?.resolvedAdminPanelUrl?.takeIf { it.isNotBlank() }
     val activeProgressLabel = when (uploadStatus) {
         WebUploadStatus.CreatingBackup -> stringResource(R.string.status_creating_backup)
         WebUploadStatus.Uploading -> stringResource(R.string.status_uploading)
@@ -636,11 +638,17 @@ private fun UpdateToWebCard(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        val hasApiToken = websiteConfig?.hasApiToken == true
+                        val hasAdminLogin = websiteConfig?.hasAutoUploadCredentials == true
                         Text(
-                            text = if (isUrlConfigured) {
-                                "${WebsiteSyncRepository.FIXED_BACKUP_FILE_NAME} • Website URL Ready"
-                            } else {
-                                stringResource(R.string.status_url_missing)
+                            text = when {
+                                isUrlConfigured && hasApiToken ->
+                                    "${WebsiteSyncRepository.FIXED_BACKUP_FILE_NAME} • API Token Direct Upload Ready"
+                                isUrlConfigured && hasAdminLogin ->
+                                    "${WebsiteSyncRepository.FIXED_BACKUP_FILE_NAME} • Admin Login Upload Ready"
+                                isUrlConfigured ->
+                                    "${WebsiteSyncRepository.FIXED_BACKUP_FILE_NAME} • Website URL Ready"
+                                else -> stringResource(R.string.status_url_missing)
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = if (isUrlConfigured) GetGreen else TextSecondary,
@@ -730,9 +738,9 @@ private fun UpdateToWebCard(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            if (!configuredUrl.isNullOrBlank()) {
+                            if (!resolvedAdminUrl.isNullOrBlank()) {
                                 TextButton(
-                                    onClick = { onOpenAdminPanel(configuredUrl) },
+                                    onClick = { onOpenAdminPanel(resolvedAdminUrl) },
                                     contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
                                 ) {
                                     Text("Admin", style = MaterialTheme.typography.labelSmall, color = NavyPrimary)
@@ -878,7 +886,7 @@ private fun UpdateToWebCard(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    val targetUrl = uploadStatus.adminPanelUrl ?: configuredUrl
+                                    val targetUrl = uploadStatus.adminPanelUrl ?: resolvedAdminUrl
                                     if (!targetUrl.isNullOrBlank()) {
                                         OutlinedButton(
                                             onClick = { onOpenAdminPanel(targetUrl) },

@@ -166,9 +166,13 @@ class WebsiteSyncRepository(
     }
 
     /**
-     * Attempts secure programmatic upload to the configured PHP Admin Panel when optional admin
-     * login credentials are configured. Returns [WebsiteUploadResult.ManualUploadRequired] when
-     * credentials are not stored in the app or when free PHP hosting requires browser verification.
+     * Attempts secure programmatic upload to the configured PHP Admin Panel upload endpoint.
+     *
+     * Priority order:
+     * 1. Direct API Token upload (`X-API-Token` + `Authorization: Bearer`) when an API Token is configured.
+     * 2. PHP Admin Session + CSRF login upload when Admin Username & Password are configured.
+     * 3. Safe fallback to [WebsiteUploadResult.ManualUploadRequired] when neither is configured or
+     *    when free PHP hosting requires browser JS verification.
      */
     suspend fun attemptAutomaticUpload(
         config: WebsiteConfig,
@@ -184,18 +188,79 @@ class WebsiteSyncRepository(
             return@withContext WebsiteUploadResult.UploadFailed(err.message ?: "Backup JSON সঠিক নয়।")
         }
 
-        if (!config.hasAutoUploadCredentials) {
+        if (!config.hasAnyDirectUploadAuth) {
             return@withContext WebsiteUploadResult.ManualUploadRequired(
-                "Website Admin Panel পাসওয়ার্ড-সুরক্ষিত। তৈরি হওয়া $FIXED_BACKUP_FILE_NAME ফাইলটি Admin Panel-এ গিয়ে upload করুন।"
+                "সরাসরি upload-এর জন্য Settings থেকে API Token অথবা Admin Login সেট করুন। তৈরি হওয়া $FIXED_BACKUP_FILE_NAME ফাইলটি Admin Panel-এ গিয়ে upload করতে পারেন।"
             )
         }
 
         val adminBaseUrl = WebsiteUrlValidator.resolveAdminBaseUrl(validUrl)
         val uploadEndpointUrl = WebsiteUrlValidator.resolveUploadEndpointUrl(validUrl)
-        val cookies = linkedMapOf<String, String>()
 
         try {
-            // Step 1: Fetch Admin Panel login page to acquire PHP session cookie + login CSRF token
+            // Path A: Direct API Token / Bearer Upload (preferred single-request upload to upload.php)
+            if (config.hasApiToken) {
+                val tokenResp = executeTokenMultipartUpload(
+                    url = uploadEndpointUrl,
+                    apiToken = config.normalizedApiToken,
+                    jsonContent = jsonContent
+                )
+
+                if (looksLikeHostingAntiBotChallenge(tokenResp.body)) {
+                    return@withContext WebsiteUploadResult.ManualUploadRequired(
+                        "Free PHP hosting-এ browser verification প্রয়োজন। Admin Panel-এ গিয়ে manually upload করুন।"
+                    )
+                }
+
+                if (tokenResp.statusCode == 404 || tokenResp.statusCode == 405) {
+                    return@withContext WebsiteUploadResult.ManualUploadRequired(
+                        "Upload endpoint পাওয়া যায়নি (HTTP ${tokenResp.statusCode})। Upload Endpoint URL যাচাই করুন।"
+                    )
+                }
+
+                val parsedTokenJson = runCatching { JSONObject(tokenResp.body.trim()) }.getOrNull()
+                if (tokenResp.statusCode in 200..299 && parsedTokenJson?.optBoolean("success", false) == true) {
+                    val msg = parsedTokenJson.optString("titleBn")
+                        .ifBlank { "Backup successfully uploaded to website." }
+                    return@withContext WebsiteUploadResult.Uploaded(
+                        uploadedAt = System.currentTimeMillis(),
+                        serverMessage = msg
+                    )
+                }
+
+                if (tokenResp.statusCode == 401 || tokenResp.statusCode == 403) {
+                    // If admin username+password are also configured, try session login before failing
+                    if (!config.hasAutoUploadCredentials) {
+                        val serverErr = parsedTokenJson?.optString("message")?.takeIf { it.isNotBlank() }
+                        return@withContext WebsiteUploadResult.AuthFailed(
+                            serverErr ?: "API Token সঠিক নয় অথবা Website Admin Panel-এ Enable Token চালু নেই।"
+                        )
+                    }
+                } else {
+                    val serverErr = parsedTokenJson?.optString("message")?.takeIf { it.isNotBlank() }
+                    if (serverErr != null) {
+                        return@withContext WebsiteUploadResult.UploadFailed("সার্ভার ত্রুটি: $serverErr")
+                    }
+                    if (tokenResp.statusCode >= 500) {
+                        return@withContext WebsiteUploadResult.UploadFailed(
+                            "Website server error (HTTP ${tokenResp.statusCode})।"
+                        )
+                    }
+                    if (!config.hasAutoUploadCredentials) {
+                        return@withContext WebsiteUploadResult.ManualUploadRequired(
+                            "সার্ভার থেকে স্বয়ংক্রিয় upload নিশ্চিত হয়নি (HTTP ${tokenResp.statusCode})। Admin Panel-এ গিয়ে manually upload করুন।"
+                        )
+                    }
+                }
+            }
+
+            // Path B: PHP Admin Session + CSRF Login Upload
+            if (!config.hasAutoUploadCredentials) {
+                return@withContext WebsiteUploadResult.ManualUploadRequired(
+                    "সার্ভার থেকে স্বয়ংক্রিয় upload সম্পন্ন হয়নি। Admin Panel-এ গিয়ে manually upload করুন।"
+                )
+            }
+            val cookies = linkedMapOf<String, String>()
             val loginPageResp = executeGet(adminBaseUrl, cookies)
             if (loginPageResp.statusCode == 404 || loginPageResp.statusCode == 405) {
                 return@withContext WebsiteUploadResult.ManualUploadRequired(
@@ -367,7 +432,7 @@ class WebsiteSyncRepository(
             useCaches = false
             setRequestProperty("Accept", "text/html,application/json;q=0.9,*/*;q=0.8")
             setRequestProperty("Cache-Control", "no-cache")
-            setRequestProperty("User-Agent", "MesserHisabAndroid/2.2")
+            setRequestProperty("User-Agent", "MesserHisabAndroid/2.3")
             applyCookieHeader(this, cookies)
         }
         return readHttpResponse(conn, cookies)
@@ -393,7 +458,7 @@ class WebsiteSyncRepository(
             setRequestProperty("Content-Length", encodedBody.size.toString())
             setRequestProperty("Accept", "text/html,application/json;q=0.9,*/*;q=0.8")
             setRequestProperty("Cache-Control", "no-cache")
-            setRequestProperty("User-Agent", "MesserHisabAndroid/2.2")
+            setRequestProperty("User-Agent", "MesserHisabAndroid/2.3")
             applyCookieHeader(this, cookies)
         }
         conn.outputStream.use { out ->
@@ -401,6 +466,48 @@ class WebsiteSyncRepository(
             out.flush()
         }
         return readHttpResponse(conn, cookies)
+    }
+
+    private fun executeTokenMultipartUpload(
+        url: String,
+        apiToken: String,
+        jsonContent: String
+    ): HttpResponse {
+        val boundary = "----MesserHisabBoundary${UUID.randomUUID().toString().replace("-", "")}"
+        val crlf = "\r\n"
+        val bodyBytes = ByteArrayOutputStream().apply {
+            write("--$boundary$crlf".toByteArray(Charsets.UTF_8))
+            write(
+                "Content-Disposition: form-data; name=\"backup_file\"; filename=\"$FIXED_BACKUP_FILE_NAME\"$crlf"
+                    .toByteArray(Charsets.UTF_8)
+            )
+            write("Content-Type: application/json; charset=UTF-8$crlf$crlf".toByteArray(Charsets.UTF_8))
+            write(jsonContent.toByteArray(Charsets.UTF_8))
+            write(crlf.toByteArray(Charsets.UTF_8))
+            write("--$boundary--$crlf".toByteArray(Charsets.UTF_8))
+        }.toByteArray()
+
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            connectTimeout = CONNECT_TIMEOUT_MS
+            readTimeout = READ_TIMEOUT_MS
+            instanceFollowRedirects = false
+            useCaches = false
+            setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+            setRequestProperty("Content-Length", bodyBytes.size.toString())
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("X-API-Token", apiToken)
+            setRequestProperty("Authorization", "Bearer $apiToken")
+            setRequestProperty("Cache-Control", "no-cache")
+            setRequestProperty("User-Agent", "MesserHisabAndroid/2.3")
+        }
+
+        conn.outputStream.use { out ->
+            out.write(bodyBytes)
+            out.flush()
+        }
+        return readHttpResponse(conn, linkedMapOf())
     }
 
     private fun executeMultipartUpload(
@@ -441,7 +548,7 @@ class WebsiteSyncRepository(
             setRequestProperty("Accept", "application/json")
             setRequestProperty("X-CSRF-Token", csrfToken)
             setRequestProperty("Cache-Control", "no-cache")
-            setRequestProperty("User-Agent", "MesserHisabAndroid/2.2")
+            setRequestProperty("User-Agent", "MesserHisabAndroid/2.3")
             applyCookieHeader(this, cookies)
         }
 

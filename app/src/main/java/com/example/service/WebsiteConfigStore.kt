@@ -14,14 +14,30 @@ import javax.crypto.spec.GCMParameterSpec
 
 data class WebsiteConfig(
     val adminPanelUrl: String = "",
+    val apiToken: String = "",
     val adminUsername: String = "",
     val adminPassword: String = ""
 ) {
     val isUrlConfigured: Boolean
         get() = WebsiteUrlValidator.validate(adminPanelUrl) is WebsiteUrlValidationResult.Valid
 
+    val normalizedApiToken: String
+        get() = WebsiteUrlValidator.normalizeApiToken(apiToken)
+
+    val hasApiToken: Boolean
+        get() = normalizedApiToken.isNotEmpty()
+
     val hasAutoUploadCredentials: Boolean
         get() = adminUsername.trim().isNotEmpty() && adminPassword.isNotEmpty()
+
+    val hasAnyDirectUploadAuth: Boolean
+        get() = hasApiToken || hasAutoUploadCredentials
+
+    val resolvedUploadEndpointUrl: String
+        get() = if (isUrlConfigured) WebsiteUrlValidator.resolveUploadEndpointUrl(adminPanelUrl) else ""
+
+    val resolvedAdminPanelUrl: String
+        get() = if (isUrlConfigured) WebsiteUrlValidator.resolveAdminBaseUrl(adminPanelUrl) else ""
 
     val isHttps: Boolean
         get() = adminPanelUrl.trim().lowercase().startsWith("https://")
@@ -108,6 +124,20 @@ object WebsiteUrlValidator {
         }
         return resolveAdminBaseUrl(trimmed) + "upload.php"
     }
+
+    /**
+     * Normalizes a pasted API Token or `Bearer <token>` header value to the clean raw token string.
+     */
+    fun normalizeApiToken(rawToken: String): String {
+        val trimmed = rawToken.trim()
+        if (trimmed.isEmpty()) return ""
+        val withoutBearer = if (trimmed.startsWith("Bearer ", ignoreCase = true)) {
+            trimmed.substring(7).trim()
+        } else {
+            trimmed
+        }
+        return withoutBearer.replace(Regex("\\s+"), "")
+    }
 }
 
 /**
@@ -149,6 +179,7 @@ class WebsiteConfigStore(context: Context) {
         val url = prefs.getString(KEY_ADMIN_URL, null)?.trim().orEmpty()
         if (url.isEmpty()) return null
 
+        var apiToken = ""
         var username = ""
         var password = ""
         val encryptedCreds = prefs.getString(KEY_ENCRYPTED_CREDS, null)
@@ -157,6 +188,7 @@ class WebsiteConfigStore(context: Context) {
             if (!decrypted.isNullOrBlank()) {
                 runCatching {
                     val obj = JSONObject(decrypted)
+                    apiToken = WebsiteUrlValidator.normalizeApiToken(obj.optString("apiToken", ""))
                     username = obj.optString("username", "")
                     password = obj.optString("password", "")
                 }
@@ -165,6 +197,7 @@ class WebsiteConfigStore(context: Context) {
 
         return WebsiteConfig(
             adminPanelUrl = url,
+            apiToken = apiToken,
             adminUsername = username,
             adminPassword = password
         )
@@ -173,10 +206,16 @@ class WebsiteConfigStore(context: Context) {
     fun saveConfig(config: WebsiteConfig) {
         val editor = prefs.edit()
         editor.putString(KEY_ADMIN_URL, config.adminPanelUrl.trim())
-        if (config.hasAutoUploadCredentials) {
+        val cleanToken = config.normalizedApiToken
+        if (cleanToken.isNotEmpty() || config.hasAutoUploadCredentials) {
             val payload = JSONObject().apply {
-                put("username", config.adminUsername.trim())
-                put("password", config.adminPassword)
+                if (cleanToken.isNotEmpty()) {
+                    put("apiToken", cleanToken)
+                }
+                if (config.hasAutoUploadCredentials) {
+                    put("username", config.adminUsername.trim())
+                    put("password", config.adminPassword)
+                }
             }.toString()
             editor.putString(KEY_ENCRYPTED_CREDS, encryptPayload(payload))
         } else {
