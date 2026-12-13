@@ -95,8 +95,7 @@ $isLoggedIn = isAdminAuthenticated();
 $csrfToken = getCsrfToken();
 $currentBackup = $isLoggedIn ? getCurrentBackupMetadata() : null;
 $cacheInfo = $isLoggedIn ? getCacheVersionInfo() : null;
-$apiTokenConfig = $isLoggedIn ? getApiTokenConfig(true) : null;
-$uploadEndpointUrl = $isLoggedIn ? buildCurrentUploadEndpointUrl() : '';
+$dataSourceConfig = $isLoggedIn ? getDataSourceConfig() : null;
 $dirWritable = is_dir(BACKUP_DATA_DIR) && is_writable(BACKUP_DATA_DIR);
 $uploadsEnabled = (bool) ini_get('file_uploads');
 
@@ -123,6 +122,9 @@ function formatCacheReasonLabel(string $reason): string
     }
     if ($reason === 'manual_clear') {
         return 'Manual Cache Clear';
+    }
+    if ($reason === 'data_source_change') {
+        return 'Data Source Updated';
     }
     return 'Initial';
 }
@@ -716,110 +718,113 @@ function formatCacheReasonLabel(string $reason): string
       line-height: 1.55;
     }
 
-    /* API Token Manager Card */
-    .token-toggle-row {
+    /* Data Source Mode & API Endpoint Configuration Cards */
+    .card-header-with-badge {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 12px;
-      padding: 13px 15px;
-      border-radius: 12px;
-      background: var(--ice-blue);
-      border: 1px solid rgba(37, 99, 235, 0.22);
-      margin-bottom: 16px;
-      cursor: pointer;
-    }
-
-    .token-toggle-label {
-      display: flex;
-      align-items: center;
       gap: 10px;
-      font-size: 14px;
-      font-weight: 700;
-      color: var(--navy-primary);
-      cursor: pointer;
+      flex-wrap: wrap;
+      margin-bottom: 4px;
     }
 
-    .token-toggle-checkbox {
-      width: 20px;
-      height: 20px;
-      accent-color: var(--navy-primary);
-      cursor: pointer;
-      flex-shrink: 0;
+    .card-header-with-badge .admin-card-title {
+      margin: 0;
     }
 
-    .token-status-badge {
+    .mode-status-badge {
       display: inline-flex;
       align-items: center;
-      padding: 4px 10px;
+      gap: 6px;
+      padding: 4px 11px;
       border-radius: 999px;
       font-size: 12px;
       font-weight: 700;
       flex-shrink: 0;
     }
 
-    .token-status-badge.active {
+    .mode-status-badge.live {
       background: var(--get-green-bg);
       color: var(--get-green);
       border: 1px solid rgba(21, 128, 61, 0.28);
     }
 
-    .token-status-badge.inactive {
-      background: #F1F5F9;
-      color: var(--text-secondary);
-      border: 1px solid #CBD5E1;
+    .mode-status-badge.static {
+      background: var(--ice-blue);
+      color: var(--navy-primary);
+      border: 1px solid rgba(37, 99, 235, 0.25);
     }
 
-    .copy-field-row {
+    .datasource-options-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+
+    @media (min-width: 640px) {
+      .datasource-options-grid {
+        grid-template-columns: 1fr 1fr;
+      }
+    }
+
+    .datasource-option-card {
+      position: relative;
       display: flex;
-      align-items: stretch;
-      gap: 8px;
-    }
-
-    .copy-field-input {
-      flex: 1;
-      min-width: 0;
-      padding: 11px 13px;
-      border-radius: 10px;
+      align-items: flex-start;
+      gap: 12px;
+      padding: 14px;
+      border-radius: 14px;
       border: 1.5px solid var(--outline);
       background: #F8FAFC;
+      cursor: pointer;
+      transition: border-color 0.16s ease, background 0.16s ease, box-shadow 0.16s ease;
+    }
+
+    .datasource-option-card:hover {
+      border-color: var(--accent-blue);
+      background: #F1F7FF;
+    }
+
+    .datasource-option-card.selected {
+      border-color: var(--navy-primary);
+      background: var(--ice-blue);
+      box-shadow: 0 0 0 3px rgba(13, 36, 79, 0.08);
+    }
+
+    .datasource-radio {
+      width: 19px;
+      height: 19px;
+      margin-top: 2px;
+      accent-color: var(--navy-primary);
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .datasource-option-title {
+      font-size: 14.5px;
+      font-weight: 700;
       color: var(--navy-primary);
+      margin-bottom: 4px;
+    }
+
+    .datasource-option-desc {
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      line-height: 1.45;
+    }
+
+    .endpoint-input-mono {
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
       font-size: 13px;
       font-weight: 600;
     }
 
-    .copy-field-input:focus {
-      outline: none;
-      border-color: var(--accent-blue);
-      background: var(--white);
-    }
-
-    .copy-inline-btn {
-      padding: 0 16px;
-      min-height: 44px;
-      border-radius: 10px;
-      border: 1.5px solid var(--navy-primary);
-      background: var(--white);
-      color: var(--navy-primary);
-      font-family: inherit;
-      font-size: 13.5px;
-      font-weight: 700;
-      cursor: pointer;
-      white-space: nowrap;
-      transition: background 0.15s ease, color 0.15s ease;
-    }
-
-    .copy-inline-btn:hover {
-      background: var(--navy-primary);
-      color: var(--white);
-    }
-
-    .token-actions-row {
+    .endpoint-actions-row {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
       gap: 10px;
-      margin-top: 16px;
+      margin-top: 14px;
     }
   </style>
 </head>
@@ -1201,79 +1206,123 @@ function formatCacheReasonLabel(string $reason): string
           </form>
         </section>
 
-        <!-- Android App Direct Upload (API Token Manager) Card -->
-        <section class="admin-card" id="apiTokenCard">
-          <h2 class="admin-card-title">
-            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"></path>
-            </svg>
-            Android App Direct Upload (API Token)
-          </h2>
+        <!-- Website Data Source Selection Card (Live Data vs Static Data) -->
+        <section class="admin-card" id="dataSourceModeCard">
+          <div class="card-header-with-badge">
+            <h2 class="admin-card-title">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <ellipse cx="12" cy="5" rx="9" ry="3"></ellipse>
+                <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path>
+                <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path>
+              </svg>
+              Website Data Source (ডেটা সোর্স নির্বাচন)
+            </h2>
+            <span
+              class="mode-status-badge <?php echo ($dataSourceConfig['mode'] ?? 'static') === 'live' ? 'live' : 'static'; ?>"
+              id="dataSourceModeBadge"
+            >
+              <?php echo ($dataSourceConfig['mode'] ?? 'static') === 'live' ? 'Live Data (API)' : 'Static Data (JSON)'; ?>
+            </span>
+          </div>
           <p class="admin-card-desc">
-            অ্যান্ড্রয়েড অ্যাপের &ldquo;Update to Web&rdquo; বাটন থেকে সরাসরি আপলোডের জন্য সিকিউর API Token পরিচালনা করুন।
+            ওয়েবসাইটে হিসাবের তথ্য দেখানোর জন্য Live Data (API Endpoint) অথবা Static Data (আপলোড করা JSON ফাইল) নির্বাচন করুন।
           </p>
 
-          <label class="token-toggle-row" for="enableApiTokenCheckbox">
-            <span class="token-toggle-label">
-              <input
-                type="checkbox"
-                id="enableApiTokenCheckbox"
-                class="token-toggle-checkbox"
-                <?php echo !empty($apiTokenConfig['enabled']) ? 'checked' : ''; ?>
-              />
-              <span>Android App Programmatic Upload চালু করুন (Enable Token)</span>
-            </span>
-            <span
-              class="token-status-badge <?php echo !empty($apiTokenConfig['enabled']) ? 'active' : 'inactive'; ?>"
-              id="tokenStatusBadge"
+          <div class="datasource-options-grid" role="radiogroup" aria-label="Select Website Data Source">
+            <label
+              class="datasource-option-card <?php echo ($dataSourceConfig['mode'] ?? 'static') === 'live' ? 'selected' : ''; ?>"
+              id="optionCardLive"
+              for="dataSourceRadioLive"
             >
-              <?php echo !empty($apiTokenConfig['enabled']) ? 'Active' : 'Disabled'; ?>
-            </span>
-          </label>
-
-          <div class="form-group">
-            <label class="form-label" for="uploadEndpointInput">Upload Endpoint URL</label>
-            <div class="copy-field-row">
               <input
-                type="text"
-                id="uploadEndpointInput"
-                class="copy-field-input"
-                value="<?php echo e($uploadEndpointUrl); ?>"
-                readonly
+                type="radio"
+                id="dataSourceRadioLive"
+                name="data_source_mode"
+                value="live"
+                class="datasource-radio"
+                <?php echo ($dataSourceConfig['mode'] ?? 'static') === 'live' ? 'checked' : ''; ?>
               />
-              <button type="button" class="copy-inline-btn" id="copyEndpointBtn">Copy</button>
-            </div>
+              <div>
+                <div class="datasource-option-title">Live Data (API Endpoint)</div>
+                <div class="datasource-option-desc">
+                  কনফিগার করা <code>API_DATA_ENDPOINT</code> URL থেকে সরাসরি সর্বশেষ লাইভ JSON ডেটা ফেচ করে দেখাবে।
+                </div>
+              </div>
+            </label>
+
+            <label
+              class="datasource-option-card <?php echo ($dataSourceConfig['mode'] ?? 'static') !== 'live' ? 'selected' : ''; ?>"
+              id="optionCardStatic"
+              for="dataSourceRadioStatic"
+            >
+              <input
+                type="radio"
+                id="dataSourceRadioStatic"
+                name="data_source_mode"
+                value="static"
+                class="datasource-radio"
+                <?php echo ($dataSourceConfig['mode'] ?? 'static') !== 'live' ? 'checked' : ''; ?>
+              />
+              <div>
+                <div class="datasource-option-title">Static Data (Uploaded JSON)</div>
+                <div class="datasource-option-desc">
+                  সার্ভারে আপলোড করা <code><?php echo e(BACKUP_FILE_NAME); ?></code> ফাইল থেকে ডেটা দেখাবে।
+                </div>
+              </div>
+            </label>
           </div>
+
+          <div class="alert-box hidden" id="dataSourceModeBanner" role="status" aria-live="polite" style="margin-bottom:14px;">
+            <span id="dataSourceModeBannerText"></span>
+          </div>
+
+          <button type="button" class="admin-primary-btn" id="saveDataSourceModeBtn">
+            Save Data Source (সেভ করুন)
+          </button>
+        </section>
+
+        <!-- API_DATA_ENDPOINT Configuration Card -->
+        <section class="admin-card" id="apiEndpointConfigCard">
+          <h2 class="admin-card-title">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <circle cx="12" cy="12" r="10"></circle>
+              <line x1="2" y1="12" x2="22" y2="12"></line>
+              <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
+            </svg>
+            Configure API_DATA_ENDPOINT URL
+          </h2>
+          <p class="admin-card-desc">
+            <strong>Live Data</strong> মোডে যে API Endpoint URL থেকে JSON ডেটা ফেচ করা হবে তা এখানে সেট ও টেস্ট করুন।
+          </p>
 
           <div class="form-group" style="margin-bottom:0;">
-            <label class="form-label" for="apiTokenInput">Upload API Token (Header: X-API-Token or Authorization: Bearer)</label>
-            <div class="copy-field-row">
-              <input
-                type="text"
-                id="apiTokenInput"
-                class="copy-field-input"
-                value="<?php echo e((string) ($apiTokenConfig['token'] ?? '')); ?>"
-                readonly
-              />
-              <button type="button" class="copy-inline-btn" id="copyTokenBtn">Copy</button>
-            </div>
+            <label class="form-label" for="apiDataEndpointInput">API_DATA_ENDPOINT URL</label>
+            <input
+              type="url"
+              id="apiDataEndpointInput"
+              class="form-input endpoint-input-mono"
+              value="<?php echo e((string) ($dataSourceConfig['apiDataEndpoint'] ?? DEFAULT_API_DATA_ENDPOINT)); ?>"
+              placeholder="https://sou121ma.thsite.top/messV2/api/get-data.php"
+              autocomplete="off"
+              spellcheck="false"
+            />
           </div>
 
-          <div class="alert-box hidden" id="tokenActionBanner" role="status" aria-live="polite" style="margin-top:14px;margin-bottom:0;">
-            <span id="tokenActionText"></span>
+          <div class="alert-box hidden" id="apiEndpointBanner" role="status" aria-live="polite" style="margin-top:14px;margin-bottom:0;">
+            <span id="apiEndpointBannerText"></span>
           </div>
 
-          <div class="token-actions-row">
-            <button type="button" class="admin-primary-btn" id="saveTokenBtn">
-              সেভ করুন
+          <div class="endpoint-actions-row">
+            <button type="button" class="admin-primary-btn" id="saveApiEndpointBtn">
+              Save Endpoint URL (সেভ করুন)
             </button>
-            <button type="button" class="admin-outline-btn" id="regenerateTokenBtn" style="min-height:48px;border-radius:12px;">
-              নতুন Token তৈরি করুন
+            <button type="button" class="admin-outline-btn" id="testApiEndpointBtn" style="min-height:48px;border-radius:12px;">
+              Test Endpoint (যাচাই করুন)
             </button>
           </div>
 
           <p class="cache-safety-note">
-            অ্যান্ড্রয়েড অ্যাপের <strong>Settings &rarr; Website URL Configuration</strong>-এ এই Upload Endpoint URL ও API Token বসিয়ে Save করুন। নিরাপত্তার জন্য এই Token গোপন রাখুন।
+            ডিফল্ট URL: <code><?php echo e(DEFAULT_API_DATA_ENDPOINT); ?></code> &bull; শুধুমাত্র বৈধ <code>https://</code> বা <code>http://</code> JSON API Endpoint সংরক্ষণ করা যাবে।
           </p>
         </section>
       </main>
@@ -1675,89 +1724,71 @@ function formatCacheReasonLabel(string $reason): string
         xhr.send(formData);
       });
 
-      // Android App API Token Management
-      var enableApiTokenCheckbox = document.getElementById("enableApiTokenCheckbox");
-      var tokenStatusBadge = document.getElementById("tokenStatusBadge");
-      var uploadEndpointInput = document.getElementById("uploadEndpointInput");
-      var apiTokenInput = document.getElementById("apiTokenInput");
-      var copyEndpointBtn = document.getElementById("copyEndpointBtn");
-      var copyTokenBtn = document.getElementById("copyTokenBtn");
-      var saveTokenBtn = document.getElementById("saveTokenBtn");
-      var regenerateTokenBtn = document.getElementById("regenerateTokenBtn");
-      var tokenActionBanner = document.getElementById("tokenActionBanner");
-      var tokenActionText = document.getElementById("tokenActionText");
-      var isTokenBusy = false;
+      // Data Source Mode (Live API vs Static JSON) & API_DATA_ENDPOINT Configuration
+      var radioLive = document.getElementById("dataSourceRadioLive");
+      var radioStatic = document.getElementById("dataSourceRadioStatic");
+      var optionCardLive = document.getElementById("optionCardLive");
+      var optionCardStatic = document.getElementById("optionCardStatic");
+      var dataSourceModeBadge = document.getElementById("dataSourceModeBadge");
+      var saveDataSourceModeBtn = document.getElementById("saveDataSourceModeBtn");
+      var dataSourceModeBanner = document.getElementById("dataSourceModeBanner");
+      var dataSourceModeBannerText = document.getElementById("dataSourceModeBannerText");
 
-      function showTokenBanner(type, msg) {
-        if (!tokenActionBanner || !tokenActionText) return;
-        tokenActionBanner.classList.remove("hidden", "error", "warning", "info", "success");
-        tokenActionBanner.classList.add(type === "error" ? "error" : (type === "success" ? "success" : "info"));
-        tokenActionText.textContent = msg;
+      var apiDataEndpointInput = document.getElementById("apiDataEndpointInput");
+      var saveApiEndpointBtn = document.getElementById("saveApiEndpointBtn");
+      var testApiEndpointBtn = document.getElementById("testApiEndpointBtn");
+      var apiEndpointBanner = document.getElementById("apiEndpointBanner");
+      var apiEndpointBannerText = document.getElementById("apiEndpointBannerText");
+      var isDataSourceBusy = false;
+
+      function showBanner(boxEl, textEl, type, msg) {
+        if (!boxEl || !textEl) return;
+        boxEl.classList.remove("hidden", "error", "warning", "info", "success");
+        boxEl.classList.add(type === "error" ? "error" : (type === "success" ? "success" : "info"));
+        textEl.textContent = msg;
       }
 
-      function syncTokenStatusBadge(enabled) {
-        if (!tokenStatusBadge) return;
-        tokenStatusBadge.classList.remove("active", "inactive");
-        tokenStatusBadge.classList.add(enabled ? "active" : "inactive");
-        tokenStatusBadge.textContent = enabled ? "Active" : "Disabled";
+      function syncDataSourceCards(mode) {
+        var isLive = mode === "live";
+        if (optionCardLive) optionCardLive.classList.toggle("selected", isLive);
+        if (optionCardStatic) optionCardStatic.classList.toggle("selected", !isLive);
       }
 
-      function copyInputValue(inputEl, btnEl, label) {
-        if (!inputEl) return;
-        var val = inputEl.value || "";
-        if (!val) return;
-        var onCopied = function () {
-          var prev = btnEl ? btnEl.textContent : "Copy";
-          if (btnEl) btnEl.textContent = "Copied!";
-          showTokenBanner("success", label + " কপি করা হয়েছে!");
-          setTimeout(function () {
-            if (btnEl) btnEl.textContent = prev;
-          }, 1800);
-        };
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(val).then(onCopied).catch(function () {
-            inputEl.select();
-            document.execCommand("copy");
-            onCopied();
-          });
-        } else {
-          inputEl.select();
-          document.execCommand("copy");
-          onCopied();
-        }
+      function syncDataSourceBadge(mode) {
+        if (!dataSourceModeBadge) return;
+        var isLive = mode === "live";
+        dataSourceModeBadge.classList.remove("live", "static");
+        dataSourceModeBadge.classList.add(isLive ? "live" : "static");
+        dataSourceModeBadge.textContent = isLive ? "Live Data (API)" : "Static Data (JSON)";
       }
 
-      if (copyEndpointBtn && uploadEndpointInput) {
-        copyEndpointBtn.addEventListener("click", function () {
-          copyInputValue(uploadEndpointInput, copyEndpointBtn, "Upload Endpoint URL");
+      if (radioLive) {
+        radioLive.addEventListener("change", function () {
+          if (radioLive.checked) syncDataSourceCards("live");
         });
       }
 
-      if (copyTokenBtn && apiTokenInput) {
-        copyTokenBtn.addEventListener("click", function () {
-          copyInputValue(apiTokenInput, copyTokenBtn, "API Token");
+      if (radioStatic) {
+        radioStatic.addEventListener("change", function () {
+          if (radioStatic.checked) syncDataSourceCards("static");
         });
       }
 
-      if (enableApiTokenCheckbox) {
-        enableApiTokenCheckbox.addEventListener("change", function () {
-          syncTokenStatusBadge(enableApiTokenCheckbox.checked);
-        });
-      }
-
-      function runTokenAction(actionName, busyMsg) {
-        if (isTokenBusy) return;
-        isTokenBusy = true;
-        if (saveTokenBtn) saveTokenBtn.disabled = true;
-        if (regenerateTokenBtn) regenerateTokenBtn.disabled = true;
-        showTokenBanner("info", busyMsg);
+      function postDataSourceAction(formPairs, bannerBox, bannerText, busyMsg, onSuccess) {
+        if (isDataSourceBusy) return;
+        isDataSourceBusy = true;
+        if (saveDataSourceModeBtn) saveDataSourceModeBtn.disabled = true;
+        if (saveApiEndpointBtn) saveApiEndpointBtn.disabled = true;
+        if (testApiEndpointBtn) testApiEndpointBtn.disabled = true;
+        showBanner(bannerBox, bannerText, "info", busyMsg);
 
         var body = new FormData();
         body.append("csrf_token", csrfInput.value);
-        body.append("action", actionName);
-        body.append("enabled", enableApiTokenCheckbox && enableApiTokenCheckbox.checked ? "1" : "0");
+        for (var i = 0; i < formPairs.length; i++) {
+          body.append(formPairs[i][0], formPairs[i][1]);
+        }
 
-        fetch("token.php?v=" + Date.now() + "_" + Math.random().toString(36).slice(2, 8), {
+        fetch("data-source.php?v=" + Date.now() + "_" + Math.random().toString(36).slice(2, 8), {
           method: "POST",
           body: body,
           cache: "no-store",
@@ -1781,41 +1812,181 @@ function formatCacheReasonLabel(string $reason): string
           })
           .then(function (res) {
             if (res.ok && res.parsed && res.parsed.success === true) {
-              var cfg = res.parsed.tokenConfig || {};
-              if (apiTokenInput && cfg.token) {
-                apiTokenInput.value = String(cfg.token);
+              if (res.parsed.cacheInfo) {
+                updateCacheInfoDom(res.parsed.cacheInfo);
               }
-              if (enableApiTokenCheckbox && typeof cfg.enabled === "boolean") {
-                enableApiTokenCheckbox.checked = cfg.enabled;
-                syncTokenStatusBadge(cfg.enabled);
-              }
-              showTokenBanner("success", res.parsed.message || "API Token সংরক্ষিত হয়েছে।");
+              if (onSuccess) onSuccess(res.parsed);
+              showBanner(bannerBox, bannerText, "success", res.parsed.message || "সফলভাবে সংরক্ষিত হয়েছে।");
             } else {
               var errMsg = (res.parsed && res.parsed.message)
                 ? res.parsed.message
                 : "সার্ভার ত্রুটি (HTTP " + res.status + ")। অনুগ্রহ করে আবার চেষ্টা করুন।";
-              showTokenBanner("error", errMsg);
+              showBanner(bannerBox, bannerText, "error", errMsg);
             }
           })
           .catch(function () {
-            showTokenBanner("error", "নেটওয়ার্ক ত্রুটি হয়েছে। আবার চেষ্টা করুন।");
+            showBanner(bannerBox, bannerText, "error", "নেটওয়ার্ক ত্রুটি হয়েছে। আবার চেষ্টা করুন।");
           })
           .finally(function () {
-            isTokenBusy = false;
-            if (saveTokenBtn) saveTokenBtn.disabled = false;
-            if (regenerateTokenBtn) regenerateTokenBtn.disabled = false;
+            isDataSourceBusy = false;
+            if (saveDataSourceModeBtn) saveDataSourceModeBtn.disabled = false;
+            if (saveApiEndpointBtn) saveApiEndpointBtn.disabled = false;
+            if (testApiEndpointBtn) testApiEndpointBtn.disabled = false;
           });
       }
 
-      if (saveTokenBtn) {
-        saveTokenBtn.addEventListener("click", function () {
-          runTokenAction("save_token", "API Token সেটিংস সংরক্ষণ করা হচ্ছে...");
+      if (saveDataSourceModeBtn) {
+        saveDataSourceModeBtn.addEventListener("click", function () {
+          var selectedMode = (radioLive && radioLive.checked) ? "live" : "static";
+          postDataSourceAction(
+            [
+              ["action", "save_mode"],
+              ["mode", selectedMode]
+            ],
+            dataSourceModeBanner,
+            dataSourceModeBannerText,
+            "ডেটা সোর্স সংরক্ষণ করা হচ্ছে...",
+            function (parsed) {
+              var cfg = parsed.dataSourceConfig || {};
+              var savedMode = cfg.mode === "live" ? "live" : "static";
+              if (radioLive) radioLive.checked = savedMode === "live";
+              if (radioStatic) radioStatic.checked = savedMode !== "live";
+              syncDataSourceCards(savedMode);
+              syncDataSourceBadge(savedMode);
+            }
+          );
         });
       }
 
-      if (regenerateTokenBtn) {
-        regenerateTokenBtn.addEventListener("click", function () {
-          runTokenAction("regenerate_token", "নতুন সিকিউর API Token তৈরি করা হচ্ছে...");
+      if (saveApiEndpointBtn && apiDataEndpointInput) {
+        saveApiEndpointBtn.addEventListener("click", function () {
+          var rawUrl = (apiDataEndpointInput.value || "").trim();
+          if (!rawUrl || (!rawUrl.startsWith("https://") && !rawUrl.startsWith("http://"))) {
+            showBanner(
+              apiEndpointBanner,
+              apiEndpointBannerText,
+              "error",
+              "অনুগ্রহ করে বৈধ https:// বা http:// API_DATA_ENDPOINT URL লিখুন।"
+            );
+            return;
+          }
+          postDataSourceAction(
+            [
+              ["action", "save_endpoint"],
+              ["api_data_endpoint", rawUrl]
+            ],
+            apiEndpointBanner,
+            apiEndpointBannerText,
+            "API_DATA_ENDPOINT URL সংরক্ষণ করা হচ্ছে...",
+            function (parsed) {
+              var cfg = parsed.dataSourceConfig || {};
+              if (cfg.apiDataEndpoint && apiDataEndpointInput) {
+                apiDataEndpointInput.value = String(cfg.apiDataEndpoint);
+              }
+            }
+          );
+        });
+      }
+
+      if (testApiEndpointBtn && apiDataEndpointInput) {
+        testApiEndpointBtn.addEventListener("click", function () {
+          if (isDataSourceBusy) return;
+          var rawUrl = (apiDataEndpointInput.value || "").trim();
+          var parsedUrl;
+          try {
+            parsedUrl = new URL(rawUrl);
+          } catch (_e) {
+            parsedUrl = null;
+          }
+          if (!parsedUrl || (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:")) {
+            showBanner(
+              apiEndpointBanner,
+              apiEndpointBannerText,
+              "error",
+              "সঠিক https:// বা http:// URL দিন।"
+            );
+            return;
+          }
+
+          isDataSourceBusy = true;
+          if (saveDataSourceModeBtn) saveDataSourceModeBtn.disabled = true;
+          if (saveApiEndpointBtn) saveApiEndpointBtn.disabled = true;
+          testApiEndpointBtn.disabled = true;
+          showBanner(apiEndpointBanner, apiEndpointBannerText, "info", "API Endpoint পরীক্ষা করা হচ্ছে...");
+
+          var sep = rawUrl.indexOf("?") === -1 ? "?" : "&";
+          var testUrl = rawUrl + sep + "_ts=" + Date.now() + "_" + Math.random().toString(36).slice(2, 7);
+
+          fetch(testUrl, {
+            method: "GET",
+            cache: "no-store",
+            headers: { Accept: "application/json" }
+          })
+            .then(function (resp) {
+              return resp.text().then(function (txt) {
+                var clean = txt.replace(/^\uFEFF/, "");
+                var data = null;
+                try {
+                  data = JSON.parse(clean);
+                } catch (_err) {
+                  data = null;
+                }
+                return { status: resp.status, ok: resp.ok, data: data };
+              });
+            })
+            .then(function (res) {
+              var payload = (res.data && typeof res.data === "object" && res.data.data && typeof res.data.data === "object")
+                ? res.data.data
+                : res.data;
+              if (
+                res.ok &&
+                payload &&
+                payload.app === "MesserHisab" &&
+                Array.isArray(payload.teamMembers) &&
+                Array.isArray(payload.mealPeriods) &&
+                Array.isArray(payload.marketExpenses) &&
+                Array.isArray(payload.mealEntries)
+              ) {
+                showBanner(
+                  apiEndpointBanner,
+                  apiEndpointBannerText,
+                  "success",
+                  "Endpoint সফলভাবে কাজ করছে! (" +
+                    payload.teamMembers.length + " Members, " +
+                    payload.mealPeriods.length + " Periods, " +
+                    payload.marketExpenses.length + " Expenses, " +
+                    payload.mealEntries.length + " Meal Sessions)"
+                );
+              } else if (!res.ok) {
+                showBanner(
+                  apiEndpointBanner,
+                  apiEndpointBannerText,
+                  "error",
+                  "API Endpoint HTTP " + res.status + " ত্রুটি দিয়েছে।"
+                );
+              } else {
+                showBanner(
+                  apiEndpointBanner,
+                  apiEndpointBannerText,
+                  "error",
+                  "Endpoint থেকে বৈধ MesserHisab JSON ডেটা পাওয়া যায়নি।"
+                );
+              }
+            })
+            .catch(function () {
+              showBanner(
+                apiEndpointBanner,
+                apiEndpointBannerText,
+                "error",
+                "API Endpoint-এ সংযোগ করা যায়নি (নেটওয়ার্ক বা CORS সমস্যা হতে পারে)।"
+              );
+            })
+            .finally(function () {
+              isDataSourceBusy = false;
+              if (saveDataSourceModeBtn) saveDataSourceModeBtn.disabled = false;
+              if (saveApiEndpointBtn) saveApiEndpointBtn.disabled = false;
+              testApiEndpointBtn.disabled = false;
+            });
         });
       }
     })();

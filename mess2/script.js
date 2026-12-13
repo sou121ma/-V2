@@ -30,6 +30,10 @@
 
   const state = {
     backup: null,
+    dataSourceMode: "static",
+    apiDataEndpoint:
+      (window.MesserHisabApi && window.MesserHisabApi.DEFAULT_API_DATA_ENDPOINT) ||
+      "https://sou121ma.thsite.top/messV2/api/get-data.php",
     serverUpdatedAt: null,
     cacheVersion: null,
     selectedPeriodId: null,
@@ -137,6 +141,7 @@
     infoBackupBody: document.getElementById("infoBackupBody"),
     infoPdfsCard: document.getElementById("infoPdfsCard"),
     infoPdfsBody: document.getElementById("infoPdfsBody"),
+    aboutDataSourceVal: document.getElementById("aboutDataSourceVal"),
 
     // Modal
     modalBackdrop: document.getElementById("modalBackdrop"),
@@ -471,6 +476,8 @@
 
     return {
       payload: parsed,
+      dataSourceMode: "static",
+      apiDataEndpoint: state.apiDataEndpoint,
       serverUpdatedAt: fileUpdatedAt,
       cacheVersion: versionHint || state.cacheVersion,
       filename: BACKUP_FILE_NAME,
@@ -588,16 +595,56 @@
       );
     }
 
-    // Unwrap backup-data.php envelope `{ success: true, data: {...} }`
-    const payload =
-      envelope && typeof envelope === "object" && envelope.data && typeof envelope.data === "object"
-        ? envelope.data
-        : envelope;
-
     const resolvedVersion =
       (envelope && envelope.cacheVersion ? String(envelope.cacheVersion) : null) ||
       (headerCacheVersion ? String(headerCacheVersion) : null) ||
       state.cacheVersion;
+
+    const configuredEndpoint =
+      envelope && typeof envelope.apiDataEndpoint === "string" && envelope.apiDataEndpoint.trim()
+        ? envelope.apiDataEndpoint.trim()
+        : state.apiDataEndpoint;
+
+    // Live Data mode: fetch live JSON payload directly from the configured API_DATA_ENDPOINT via api-data.js
+    if (envelope && envelope.dataSource === "live") {
+      const apiLoader = window.MesserHisabApi;
+      if (!apiLoader || typeof apiLoader.fetchFromEndpoint !== "function") {
+        throw new BackupLoadError(
+          "LOADER_MISSING",
+          "Live API loader not available.",
+          "api-data.js ফাইলটি লোড হয়নি। অনুগ্রহ করে পেজটি রিলোড করুন।"
+        );
+      }
+
+      try {
+        const apiResult = await apiLoader.fetchFromEndpoint(configuredEndpoint, resolvedVersion);
+        return {
+          payload: apiResult.payload,
+          dataSourceMode: "live",
+          apiDataEndpoint: apiResult.endpointUrl,
+          serverUpdatedAt: formatTimestampLocal(apiResult.fetchedAt),
+          cacheVersion: resolvedVersion,
+          filename: "Live API Endpoint",
+        };
+      } catch (apiErr) {
+        const code = apiErr?.code || "SERVER_ERROR";
+        const title =
+          code === "NETWORK_ERROR"
+            ? "Network connection error."
+            : code === "NON_JSON_RESPONSE" || code === "INVALID_JSON_SYNTAX"
+              ? "Invalid JSON from Live API."
+              : code === "INVALID_ENDPOINT"
+                ? "Invalid API_DATA_ENDPOINT URL."
+                : "Failed to load Live API data.";
+        throw new BackupLoadError(code, title, apiErr?.message || "Live API Endpoint থেকে ডেটা লোড করা যায়নি।");
+      }
+    }
+
+    // Static Data mode: unwrap backup-data.php envelope `{ success: true, data: {...} }`
+    const payload =
+      envelope && typeof envelope === "object" && envelope.data && typeof envelope.data === "object"
+        ? envelope.data
+        : envelope;
 
     const serverUpdatedAt =
       envelope && typeof envelope.fileUpdatedAt === "string" && envelope.fileUpdatedAt !== "-"
@@ -606,6 +653,8 @@
 
     return {
       payload,
+      dataSourceMode: "static",
+      apiDataEndpoint: configuredEndpoint,
       serverUpdatedAt,
       cacheVersion: resolvedVersion,
       filename: (envelope && envelope.filename) || BACKUP_FILE_NAME,
@@ -911,6 +960,10 @@
       const validated = validateBackupData(responseObj.payload);
 
       state.backup = validated;
+      state.dataSourceMode = responseObj.dataSourceMode === "live" ? "live" : "static";
+      if (responseObj.apiDataEndpoint) {
+        state.apiDataEndpoint = responseObj.apiDataEndpoint;
+      }
       state.serverUpdatedAt = responseObj.serverUpdatedAt;
       if (responseObj.cacheVersion) {
         state.cacheVersion = responseObj.cacheVersion;
@@ -983,8 +1036,15 @@
     updateHeaderGreeting();
 
     const exportedText = formatTimestampLocal(ctx.backup.exportedAt);
-    dom.backupTimestampPill.textContent = `Backup: ${exportedText}`;
-    dom.railLastSync.textContent = `Updated: ${exportedText}`;
+    const sourcePrefix = state.dataSourceMode === "live" ? "Live API" : "Backup";
+    dom.backupTimestampPill.textContent = `${sourcePrefix}: ${exportedText}`;
+    dom.railLastSync.textContent = `${sourcePrefix}: ${exportedText}`;
+    if (dom.aboutDataSourceVal) {
+      dom.aboutDataSourceVal.textContent =
+        state.dataSourceMode === "live"
+          ? "Live Data (API Endpoint)"
+          : "Static Data (MesserHisab_Backup.json)";
+    }
 
     renderPeriodSelector(ctx);
     renderHomeView(ctx);
@@ -1417,14 +1477,15 @@
       </div>
     `;
 
+    const isLiveMode = state.dataSourceMode === "live";
     dom.infoBackupBody.innerHTML = `
       <div class="kv-row">
-        <span class="kv-label">Backup Filename</span>
-        <span class="kv-val">${escapeHtml(BACKUP_FILE_NAME)}</span>
+        <span class="kv-label">Active Data Mode</span>
+        <span class="kv-val">${isLiveMode ? "Live Data (API Endpoint)" : "Static Data (Uploaded JSON)"}</span>
       </div>
       <div class="kv-row">
-        <span class="kv-label">Data Source</span>
-        <span class="kv-val">Local JSON Backup (Read-Only)</span>
+        <span class="kv-label">${isLiveMode ? "API Endpoint" : "Backup Filename"}</span>
+        <span class="kv-val">${escapeHtml(isLiveMode ? state.apiDataEndpoint : BACKUP_FILE_NAME)}</span>
       </div>
       <div class="kv-row">
         <span class="kv-label">Schema Version</span>

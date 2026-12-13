@@ -50,7 +50,8 @@ define('BACKUP_DATA_DIR', __DIR__);
 define('BACKUP_FILE_PATH', BACKUP_DATA_DIR . DIRECTORY_SEPARATOR . BACKUP_FILE_NAME);
 define('CACHE_VERSION_FILE', BACKUP_DATA_DIR . DIRECTORY_SEPARATOR . 'cache-version.json');
 define('ADMIN_CREDENTIALS_FILE', BACKUP_DATA_DIR . DIRECTORY_SEPARATOR . '.admin_credentials.php');
-define('API_TOKEN_FILE', BACKUP_DATA_DIR . DIRECTORY_SEPARATOR . '.api_token.php');
+define('DATA_SOURCE_CONFIG_FILE', BACKUP_DATA_DIR . DIRECTORY_SEPARATOR . '.data_source.php');
+define('DEFAULT_API_DATA_ENDPOINT', 'https://sou121ma.thsite.top/messV2/api/get-data.php');
 define('MAX_BACKUP_UPLOAD_BYTES', 10 * 1024 * 1024); // 10 MB
 
 // ============================================================================
@@ -227,27 +228,117 @@ function isAdminAuthenticated(): bool
 }
 
 // ============================================================================
-// Android App Programmatic Upload API Token Helpers (Protected dotfile)
+// Website Data Source (Live API vs Static JSON) & API_DATA_ENDPOINT Helpers
 // ============================================================================
 
-function generateSecureApiToken(): string
+/**
+ * Validates that a configured API_DATA_ENDPOINT URL is a safe public HTTP(S) URL.
+ * Blocks non-HTTP(S) schemes, whitespace/control chars, embedded credentials,
+ * and loopback/private/link-local addresses.
+ */
+function validateApiDataEndpointUrl(string $rawUrl): array
 {
-    return bin2hex(random_bytes(24)); // 48-character cryptographically secure hex token
-}
+    $trimmed = trim($rawUrl);
+    if ($trimmed === '') {
+        return ['valid' => false, 'url' => '', 'error' => 'API_DATA_ENDPOINT URL খালি রাখা যাবে না।'];
+    }
+    if (strlen($trimmed) > 2048 || preg_match('/[\s\x00-\x1F\x7F]/', $trimmed) === 1) {
+        return ['valid' => false, 'url' => '', 'error' => 'URL-এ কোনো স্পেস বা অবৈধ অক্ষর থাকা যাবে না।'];
+    }
 
-function isValidApiTokenFormat(string $token): bool
-{
-    return preg_match('/^[A-Za-z0-9_-]{32,128}$/', $token) === 1;
+    $parts = @parse_url($trimmed);
+    if (!is_array($parts)) {
+        return ['valid' => false, 'url' => '', 'error' => 'সঠিক HTTP বা HTTPS URL প্রদান করুন।'];
+    }
+
+    $scheme = strtolower((string) ($parts['scheme'] ?? ''));
+    if ($scheme !== 'https' && $scheme !== 'http') {
+        return ['valid' => false, 'url' => '', 'error' => 'URL অবশ্যই https:// বা http:// দিয়ে শুরু হতে হবে।'];
+    }
+
+    if (!empty($parts['user']) || !empty($parts['pass'])) {
+        return ['valid' => false, 'url' => '', 'error' => 'URL-এর ভেতরে username বা password দেওয়া যাবে না।'];
+    }
+
+    $host = strtolower(trim((string) ($parts['host'] ?? '')));
+    if ($host === '' || preg_match('/^[a-z0-9.\-:]+$/', $host) !== 1) {
+        return ['valid' => false, 'url' => '', 'error' => 'URL-এর host নাম সঠিক নয়।'];
+    }
+
+    $blockedHosts = ['localhost', 'localhost.localdomain', '0.0.0.0', '::1', '[::1]'];
+    if (in_array($host, $blockedHosts, true) || substr($host, -6) === '.local') {
+        return ['valid' => false, 'url' => '', 'error' => 'Local বা private network URL অনুমোদিত নয়।'];
+    }
+
+    $unbracketedHost = trim($host, '[]');
+    if (filter_var($unbracketedHost, FILTER_VALIDATE_IP) !== false) {
+        $isPublicIp = filter_var(
+            $unbracketedHost,
+            FILTER_VALIDATE_IP,
+            FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE
+        ) !== false;
+        if (!$isPublicIp) {
+            return ['valid' => false, 'url' => '', 'error' => 'Private বা internal IP address অনুমোদিত নয়।'];
+        }
+    } elseif (strpos($host, '.') === false || $host[0] === '.' || substr($host, -1) === '.' || strpos($host, '..') !== false) {
+        return ['valid' => false, 'url' => '', 'error' => 'সঠিক ডোমেইন নামসহ সম্পূর্ণ URL দিন।'];
+    }
+
+    return [
+        'valid' => true,
+        'url'   => $trimmed,
+        'error' => '',
+    ];
 }
 
 /**
- * Persists the API token configuration to the protected `.api_token.php` dotfile
- * using atomic file replacement and strict permissions.
+ * Loads active website data source mode ('live' | 'static') and API_DATA_ENDPOINT URL.
  */
-function saveApiTokenConfig(bool $enabled, string $token): bool
+function getDataSourceConfig(): array
 {
-    $cleanToken = trim($token);
-    if (!isValidApiTokenFormat($cleanToken)) {
+    clearstatcache(true, DATA_SOURCE_CONFIG_FILE);
+    if (is_file(DATA_SOURCE_CONFIG_FILE) && is_readable(DATA_SOURCE_CONFIG_FILE)) {
+        if (function_exists('opcache_invalidate')) {
+            @opcache_invalidate(DATA_SOURCE_CONFIG_FILE, true);
+        }
+        $loaded = @include DATA_SOURCE_CONFIG_FILE;
+        if (is_array($loaded)) {
+            $mode = ($loaded['mode'] ?? '') === 'live' ? 'live' : 'static';
+            $rawEndpoint = is_string($loaded['apiDataEndpoint'] ?? null)
+                ? trim($loaded['apiDataEndpoint'])
+                : '';
+            $checked = validateApiDataEndpointUrl($rawEndpoint);
+            $endpoint = $checked['valid'] ? $checked['url'] : DEFAULT_API_DATA_ENDPOINT;
+
+            return [
+                'mode'            => $mode,
+                'apiDataEndpoint' => $endpoint,
+                'updatedAt'       => (string) ($loaded['updatedAt'] ?? '-'),
+                'persisted'       => true,
+            ];
+        }
+    }
+
+    return [
+        'mode'            => 'static',
+        'apiDataEndpoint' => DEFAULT_API_DATA_ENDPOINT,
+        'updatedAt'       => '-',
+        'persisted'       => false,
+    ];
+}
+
+/**
+ * Saves active data source mode ('live' | 'static') and API_DATA_ENDPOINT atomically
+ * inside a protected PHP dotfile.
+ */
+function saveDataSourceConfig(string $mode, string $apiDataEndpoint): bool
+{
+    if ($mode !== 'live' && $mode !== 'static') {
+        return false;
+    }
+
+    $checked = validateApiDataEndpointUrl($apiDataEndpoint);
+    if (!$checked['valid']) {
         return false;
     }
 
@@ -259,12 +350,12 @@ function saveApiTokenConfig(bool $enabled, string $token): bool
         . "    exit('Forbidden');\n"
         . "}\n"
         . "return [\n"
-        . "    'enabled'   => " . ($enabled ? 'true' : 'false') . ",\n"
-        . "    'token'     => " . var_export($cleanToken, true) . ",\n"
-        . "    'updatedAt' => " . var_export($updatedAt, true) . ",\n"
+        . "    'mode'            => " . var_export($mode, true) . ",\n"
+        . "    'apiDataEndpoint' => " . var_export($checked['url'], true) . ",\n"
+        . "    'updatedAt'       => " . var_export($updatedAt, true) . ",\n"
         . "];\n";
 
-    $tmpPath = BACKUP_DATA_DIR . DIRECTORY_SEPARATOR . '.api_token_' . bin2hex(random_bytes(8)) . '.tmp';
+    $tmpPath = BACKUP_DATA_DIR . DIRECTORY_SEPARATOR . '.data_source_' . bin2hex(random_bytes(8)) . '.tmp';
     $written = @file_put_contents($tmpPath, $phpContent, LOCK_EX);
     if ($written === false) {
         @unlink($tmpPath);
@@ -272,157 +363,20 @@ function saveApiTokenConfig(bool $enabled, string $token): bool
     }
 
     @chmod($tmpPath, 0600);
-    if (!@rename($tmpPath, API_TOKEN_FILE)) {
-        $fallback = @file_put_contents(API_TOKEN_FILE, $phpContent, LOCK_EX);
+    if (!@rename($tmpPath, DATA_SOURCE_CONFIG_FILE)) {
+        $fallback = @file_put_contents(DATA_SOURCE_CONFIG_FILE, $phpContent, LOCK_EX);
         @unlink($tmpPath);
         if ($fallback === false) {
             return false;
         }
-        @chmod(API_TOKEN_FILE, 0600);
+        @chmod(DATA_SOURCE_CONFIG_FILE, 0600);
     }
 
     if (function_exists('opcache_invalidate')) {
-        @opcache_invalidate(API_TOKEN_FILE, true);
+        @opcache_invalidate(DATA_SOURCE_CONFIG_FILE, true);
     }
-    clearstatcache(true, API_TOKEN_FILE);
+    clearstatcache(true, DATA_SOURCE_CONFIG_FILE);
     return true;
-}
-
-/**
- * Loads the server-side API token configuration.
- * When $autoCreateIfMissing is true (authenticated Admin Panel only), initializes a fresh
- * cryptographically random token (disabled by default until the admin enables & saves it).
- */
-function getApiTokenConfig(bool $autoCreateIfMissing = false): array
-{
-    clearstatcache(true, API_TOKEN_FILE);
-    if (is_file(API_TOKEN_FILE) && is_readable(API_TOKEN_FILE)) {
-        if (function_exists('opcache_invalidate')) {
-            @opcache_invalidate(API_TOKEN_FILE, true);
-        }
-        $loaded = @include API_TOKEN_FILE;
-        if (
-            is_array($loaded) &&
-            isset($loaded['token']) &&
-            is_string($loaded['token']) &&
-            isValidApiTokenFormat($loaded['token'])
-        ) {
-            return [
-                'enabled'   => !empty($loaded['enabled']),
-                'token'     => $loaded['token'],
-                'updatedAt' => (string) ($loaded['updatedAt'] ?? '-'),
-                'persisted' => true,
-            ];
-        }
-    }
-
-    if ($autoCreateIfMissing) {
-        $freshToken = generateSecureApiToken();
-        $saved = saveApiTokenConfig(false, $freshToken);
-        return [
-            'enabled'   => false,
-            'token'     => $freshToken,
-            'updatedAt' => $saved ? date('d M Y, h:i:s A') : 'Not saved yet',
-            'persisted' => $saved,
-        ];
-    }
-
-    return [
-        'enabled'   => false,
-        'token'     => '',
-        'updatedAt' => '-',
-        'persisted' => false,
-    ];
-}
-
-/**
- * Extracts an API upload token from `X-API-Token` or `Authorization: Bearer <token>` headers,
- * supporting Apache CGI/FastCGI environments as well as standard PHP setups.
- */
-function extractRequestApiToken(): ?string
-{
-    $candidates = [];
-
-    if (!empty($_SERVER['HTTP_X_API_TOKEN']) && is_string($_SERVER['HTTP_X_API_TOKEN'])) {
-        $candidates[] = trim($_SERVER['HTTP_X_API_TOKEN']);
-    }
-
-    $authHeaders = [];
-    if (!empty($_SERVER['HTTP_AUTHORIZATION']) && is_string($_SERVER['HTTP_AUTHORIZATION'])) {
-        $authHeaders[] = $_SERVER['HTTP_AUTHORIZATION'];
-    }
-    if (!empty($_SERVER['REDIRECT_HTTP_AUTHORIZATION']) && is_string($_SERVER['REDIRECT_HTTP_AUTHORIZATION'])) {
-        $authHeaders[] = $_SERVER['REDIRECT_HTTP_AUTHORIZATION'];
-    }
-
-    $rawHeaders = null;
-    if (function_exists('getallheaders')) {
-        $rawHeaders = @getallheaders();
-    } elseif (function_exists('apache_request_headers')) {
-        $rawHeaders = @apache_request_headers();
-    }
-
-    if (is_array($rawHeaders)) {
-        foreach ($rawHeaders as $name => $value) {
-            if (!is_string($name) || !is_string($value)) {
-                continue;
-            }
-            $lower = strtolower(trim($name));
-            if ($lower === 'x-api-token' && trim($value) !== '') {
-                $candidates[] = trim($value);
-            } elseif ($lower === 'authorization' && trim($value) !== '') {
-                $authHeaders[] = $value;
-            }
-        }
-    }
-
-    foreach ($authHeaders as $auth) {
-        if (preg_match('/^\s*Bearer\s+([^\s]+)\s*$/i', $auth, $m) === 1) {
-            $candidates[] = trim($m[1]);
-        }
-    }
-
-    foreach ($candidates as $tok) {
-        if ($tok !== '') {
-            return $tok;
-        }
-    }
-
-    return null;
-}
-
-/**
- * Constant-time verification of a client-supplied API token against the enabled server token.
- */
-function verifyApiToken(string $providedToken): bool
-{
-    $provided = trim($providedToken);
-    if ($provided === '' || !isValidApiTokenFormat($provided)) {
-        return false;
-    }
-
-    $cfg = getApiTokenConfig(false);
-    if (empty($cfg['enabled']) || empty($cfg['token']) || !is_string($cfg['token'])) {
-        return false;
-    }
-
-    return hash_equals($cfg['token'], $provided);
-}
-
-/**
- * Builds the full public URL to `admin/upload.php` from the current request safely.
- */
-function buildCurrentUploadEndpointUrl(): string
-{
-    $scheme = isHttpsRequest() ? 'https' : 'http';
-    $rawHost = (string) ($_SERVER['HTTP_HOST'] ?? 'localhost');
-    $safeHost = preg_replace('/[^A-Za-z0-9.\-:]/', '', $rawHost);
-    if ($safeHost === '' || $safeHost === null) {
-        $safeHost = 'localhost';
-    }
-    $scriptName = (string) ($_SERVER['SCRIPT_NAME'] ?? '/admin/index.php');
-    $dir = rtrim(str_replace('\\', '/', dirname($scriptName)), '/');
-    return $scheme . '://' . $safeHost . $dir . '/upload.php';
 }
 
 /**

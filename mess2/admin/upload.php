@@ -6,9 +6,7 @@ declare(strict_types=1);
  * Endpoint: POST /mess2/admin/upload.php
  *
  * Security & Replacement Guarantees:
- * - Authenticates via EITHER:
- *     (A) Enabled API Token (`X-API-Token: <token>` or `Authorization: Bearer <token>`) for Android App direct upload, OR
- *     (B) Authenticated PHP admin browser session + valid CSRF token.
+ * - Requires authenticated PHP admin browser session + valid CSRF token.
  * - Rejects non-JSON extensions, dangerous double extensions, PHP/HTML MIME types, and PHP tags.
  * - Enforces maximum upload size (10 MB) and validates complete MesserHisab JSON structure.
  * - Always saves to the single fixed path `MesserHisab_Backup.json` (never user-controlled,
@@ -37,40 +35,24 @@ if (strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? '')) !== 'POST') {
     ]);
 }
 
-$authenticatedVia = null;
-$providedApiToken = extractRequestApiToken();
+startSecureSession();
 
-if ($providedApiToken !== null) {
-    if (!verifyApiToken($providedApiToken)) {
-        usleep(300000); // Slow down token guessing attempts
-        sendUploadJson(401, [
-            'success' => false,
-            'code'    => 'INVALID_API_TOKEN',
-            'message' => 'Invalid or disabled API token. Enable Programmatic Upload and verify your token in Admin Panel.',
-        ]);
-    }
-    $authenticatedVia = 'api_token';
-} else {
-    startSecureSession();
+if (!isAdminAuthenticated()) {
+    sendUploadJson(401, [
+        'success' => false,
+        'message' => 'Session expired or unauthorized. Please log in again.',
+    ]);
+}
 
-    if (!isAdminAuthenticated()) {
-        sendUploadJson(401, [
-            'success' => false,
-            'message' => 'Session expired or unauthorized. Please log in again or provide a valid API Token.',
-        ]);
-    }
+$submittedCsrf = isset($_POST['csrf_token'])
+    ? (string) $_POST['csrf_token']
+    : (string) ($_SERVER['HTTP_X_CSRF_TOKEN'] ?? '');
 
-    $submittedCsrf = isset($_POST['csrf_token'])
-        ? (string) $_POST['csrf_token']
-        : (string) ($_SERVER['HTTP_X_CSRF_TOKEN'] ?? '');
-
-    if (!verifyCsrfToken($submittedCsrf)) {
-        sendUploadJson(403, [
-            'success' => false,
-            'message' => 'Security verification failed (invalid CSRF token). Refresh the page and try again.',
-        ]);
-    }
-    $authenticatedVia = 'admin_session';
+if (!verifyCsrfToken($submittedCsrf)) {
+    sendUploadJson(403, [
+        'success' => false,
+        'message' => 'Security verification failed (invalid CSRF token). Refresh the page and try again.',
+    ]);
 }
 
 if (!isset($_FILES['backup_file']) || !is_array($_FILES['backup_file'])) {
@@ -287,7 +269,6 @@ $backupMeta = getCurrentBackupMetadata();
 
 sendUploadJson(200, [
     'success'     => true,
-    'authMode'    => $authenticatedVia,
     'titleBn'     => 'ব্যাকআপ সফলভাবে আপডেট হয়েছে!',
     'subtitleBn'  => 'আপনার Website-এর তথ্য এখন সর্বশেষ Backup অনুযায়ী আপডেট হয়েছে।',
     'filename'    => BACKUP_FILE_NAME,

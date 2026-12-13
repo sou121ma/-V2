@@ -1453,6 +1453,18 @@ select {
 
 .info-card-actions {
   margin-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.admin-goto-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  text-decoration: none;
+  min-height: 44px;
 }
 
 .readonly-disclaimer {

@@ -2,12 +2,16 @@
  * মেসের হিসাব (Messer Hisab) — Read-Only Responsive Web Dashboard
  * Pure Vanilla JavaScript — No frameworks, no Firebase, no mock data.
  *
- * Fetches the single JSON backup from Aiven MySQL via `get-backup.php`
+ * Fetches live MesserHisab JSON data from API_DATA_ENDPOINT via `api-data.js`
  * and reproduces the exact Android FinancialCalculator.kt logic.
  */
 
-const BACKUP_FILE_NAME = "MesserHisab_Backup.json";
-const BACKUP_STORAGE_PATH = "Aiven MySQL (get-backup.php)";
+const LIVE_API_ENDPOINT =
+  (window.MesserHisabApi && window.MesserHisabApi.API_DATA_ENDPOINT) ||
+  window.API_DATA_ENDPOINT ||
+  "https://sou121ma.thsite.top/messV2/api/get-data.php";
+const BACKUP_FILE_NAME = "Live API JSON";
+const BACKUP_STORAGE_PATH = LIVE_API_ENDPOINT;
 
 class BackupLoadError extends Error {
   constructor(code, userMessage, detail = "") {
@@ -20,36 +24,30 @@ class BackupLoadError extends Error {
 }
 
 async function fetchLatestBackupFromServer() {
-  if (typeof navigator !== "undefined" && navigator.onLine === false) {
-    throw new BackupLoadError("NETWORK_ERROR", "Network connection error.", "No internet connection.");
+  const apiLoader = window.MesserHisabApi;
+  if (!apiLoader || typeof apiLoader.fetchDataFromApiEndpoint !== "function") {
+    throw new BackupLoadError(
+      "LOADER_MISSING",
+      "API loader not initialized.",
+      "api-data.js ফাইলটি লোড হয়নি। পেজটি রিলোড করুন।"
+    );
   }
-  let response;
   try {
-    response = await fetch(`get-backup.php?_ts=${Date.now()}`, {
-      method: "GET",
-      cache: "no-store",
-      headers: { Accept: "application/json" },
-    });
+    const result = await apiLoader.fetchDataFromApiEndpoint(LIVE_API_ENDPOINT);
+    return result.payload;
   } catch (err) {
-    throw new BackupLoadError("NETWORK_ERROR", "Network connection error.", err?.message || "");
-  }
-  const rawText = await response.text();
-  let parsed;
-  try {
-    parsed = JSON.parse(rawText);
-  } catch (err) {
-    throw new BackupLoadError("INVALID_JSON", "Invalid JSON.", `HTTP ${response.status}`);
-  }
-  if (!response.ok || parsed?.success === false) {
-    if (response.status === 404 || parsed?.code === "NO_BACKUP") {
-      throw new BackupLoadError("NO_BACKUP", "No backup available.");
+    const code = err?.code || "API_ERROR";
+    if (code === "NETWORK_ERROR") {
+      throw new BackupLoadError("NETWORK_ERROR", "Network connection error.", err?.message || "");
     }
-    if (parsed?.code === "DB_CONNECTION_FAILED") {
-      throw new BackupLoadError("DB_CONNECTION_FAILED", "Database connection failed.");
+    if (code === "INVALID_JSON" || code === "NON_JSON_RESPONSE") {
+      throw new BackupLoadError(code, "Invalid JSON.", err?.message || "");
     }
-    throw new BackupLoadError("PHP_API_ERROR", "PHP API error.", parsed?.message || `HTTP ${response.status}`);
+    if (code === "EMPTY_RESPONSE") {
+      throw new BackupLoadError("EMPTY_RESPONSE", "No data available.", err?.message || "");
+    }
+    throw new BackupLoadError(code, "Failed to load live API data.", err?.message || "");
   }
-  return parsed && typeof parsed === "object" && "data" in parsed ? parsed.data : parsed;
 }
 
 // ============================================================================
@@ -1164,11 +1162,11 @@ function renderInfoView(ctx) {
 
   dom.infoBackupBody.innerHTML = `
     <div class="kv-row">
-      <span class="kv-label">Backup Filename</span>
+      <span class="kv-label">Data Mode</span>
       <span class="kv-val">${escapeHtml(BACKUP_FILE_NAME)}</span>
     </div>
     <div class="kv-row">
-      <span class="kv-label">Data Source</span>
+      <span class="kv-label">API Endpoint</span>
       <span class="kv-val">${escapeHtml(BACKUP_STORAGE_PATH)}</span>
     </div>
     <div class="kv-row">

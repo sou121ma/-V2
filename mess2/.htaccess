@@ -26,23 +26,13 @@ DirectoryIndex index.html index.php
     </IfModule>
 </FilesMatch>
 
-# Force browsers to revalidate JS/CSS so updated script.js is never stuck in stale browser cache
-<FilesMatch "^(script\.js|style\.css)$">
+# Force browsers to revalidate JS/CSS so updated scripts are never stuck in stale browser cache
+<FilesMatch "^(script\.js|api-data\.js|style\.css)$">
     <IfModule mod_headers.c>
         Header always set Cache-Control "no-cache, must-revalidate, max-age=0"
         Header always set Pragma "no-cache"
     </IfModule>
 </FilesMatch>
-
-# Preserve Authorization Bearer header for PHP on CGI/FastCGI shared hosting
-<IfModule mod_setenvif.c>
-    SetEnvIfNoCase Authorization "^(.*)$" HTTP_AUTHORIZATION=$1
-</IfModule>
-<IfModule mod_rewrite.c>
-    RewriteEngine On
-    RewriteCond %{HTTP:Authorization} ^(.*)
-    RewriteRule .* - [e=HTTP_AUTHORIZATION:%1]
-</IfModule>
 
 # Baseline security headers
 <IfModule mod_headers.c>
